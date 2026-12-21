@@ -1,8 +1,8 @@
 {
   "expo": {
-    "name": "Microfinance Agent",
+    "name": "DTD",
     "slug": "microfinance-agent",
-    "scheme": "microfinance-agent",
+    "scheme": "dtd",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -11,7 +11,7 @@
       "supportsTablet": true
     },
     "android": {
-      "package": "com.microfinance.agent",
+      "package": "com.dtd.mobile",
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -28,8 +28,8 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Allow Microfinance Agent to select loan disbursement proof photos.",
-          "cameraPermission": "Allow Microfinance Agent to photograph loan disbursement proof.",
+          "photosPermission": "Allow DTD to select loan disbursement proof photos.",
+          "cameraPermission": "Allow DTD to photograph loan disbursement proof.",
           "microphonePermission": false
         }
       ]

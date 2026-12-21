@@ -50,6 +50,23 @@ export type MemberPortalDashboard = {
     paymentMethod: string;
     reference: string | null;
   }[];
+  upiPayments: {
+    id: string;
+    accountNumber: string;
+    memberId: string;
+    memberName: string;
+    memberNumber: string;
+    amount: number;
+    utr: string;
+    status: "Pending" | "Verified" | "Rejected";
+    payerUpiId: string | null;
+    payerName: string | null;
+    memberNote: string | null;
+    submittedAt: string;
+    reviewedByName: string | null;
+    reviewedAt: string | null;
+    rejectionReason: string | null;
+  }[];
 };
 
 export type ApplicationStatus =

@@ -152,6 +152,27 @@ export const memberPortalApi = {
   getDashboard() {
     return request<MemberPortalDashboard>("/member-portal/dashboard");
   },
+  getUpiConfig() {
+    return request<{ upiId: string; payeeName: string }>(
+      "/member-portal/upi-payment/config",
+    );
+  },
+  submitUpiPayment(input: {
+    accountNumber: string;
+    amount: number;
+    utr: string;
+    payerUpiId?: string;
+    payerName?: string;
+    memberNote?: string;
+  }) {
+    return request<{ claim: MemberPortalDashboard["upiPayments"][number] }>(
+      "/member-portal/upi-payments",
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+      },
+    );
+  },
 };
 
 export const loanAgentApi = {

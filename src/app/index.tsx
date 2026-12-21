@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
+  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -176,12 +177,14 @@ function LoginScreen() {
         style={styles.loginPage}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
       >
-        <View style={styles.brandMark}><Text style={styles.brandMarkText}>M</Text></View>
+        <View style={styles.brandMark}>
+          <Image source={require("../../assets/dtd-logo.jpeg")} style={styles.brandLogo} resizeMode="contain" />
+        </View>
         <Text style={styles.eyebrow}>MICROFINANCE · MEMBER & FIELD TEAM</Text>
         <Text style={styles.loginTitle}>Welcome back</Text>
         <Text style={styles.loginSubtitle}>
           {activationMode
-            ? "Activate member access using a code sent to your registered WhatsApp number."
+        ? "Activate member access using a code sent to your registered WhatsApp number."
             : "Sign in with your work email or registered member mobile number."}
         </Text>
         <View style={styles.form}>
@@ -233,7 +236,6 @@ function LoginScreen() {
                 accessibilityRole="button"
                 onPress={() => {
                   setActivationMode(false);
-                  setOtpRequested(false);
                   setError(null);
                   setNotice(null);
                 }}
@@ -262,7 +264,6 @@ function LoginScreen() {
                 accessibilityRole="button"
                 onPress={() => {
                   setActivationMode(true);
-                  setOtpRequested(false);
                   setError(null);
                   setNotice(null);
                 }}
@@ -476,7 +477,7 @@ const styles = StyleSheet.create({
     width: 58, height: 58, borderRadius: 19, backgroundColor: colors.primary,
     alignItems: "center", justifyContent: "center", marginBottom: 26,
   },
-  brandMarkText: { color: "#FFFFFF", fontSize: 28, fontWeight: "800" },
+  brandLogo: { width: 58, height: 58, borderRadius: 12 },
   eyebrow: { color: colors.primary, fontSize: 11, letterSpacing: 1.8, fontWeight: "800" },
   loginTitle: { color: colors.ink, fontSize: 34, fontWeight: "800", marginTop: 10 },
   loginSubtitle: { color: colors.muted, fontSize: 15, lineHeight: 23, marginTop: 9, maxWidth: 340 },

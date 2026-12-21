@@ -1,11 +1,13 @@
 import { useCallback, useState } from "react";
 import {
   ActivityIndicator,
+  Linking,
   Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from "react-native";
 import { router, useFocusEffect } from "expo-router";
@@ -44,6 +46,12 @@ export function MemberDashboard() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [selectedLoan, setSelectedLoan] = useState<string | null>(null);
+  const [paymentAmount, setPaymentAmount] = useState("");
+  const [utr, setUtr] = useState("");
+  const [payerUpi, setPayerUpi] = useState("");
+  const [paymentBusy, setPaymentBusy] = useState(false);
+  const [paymentNotice, setPaymentNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
@@ -71,6 +79,63 @@ export function MemberDashboard() {
       await logout();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not log out.");
+    }
+  };
+
+  const submitUpiPayment = async () => {
+    if (!selectedLoan) {
+      setPaymentNotice("Choose a loan account.");
+      return;
+    }
+    const amount = Number(paymentAmount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setPaymentNotice("Enter a valid payment amount.");
+      return;
+    }
+    if (!/^[A-Za-z0-9]{6,200}$/.test(utr.trim())) {
+      setPaymentNotice("Enter a valid UTR/transaction reference.");
+      return;
+    }
+    setPaymentBusy(true);
+    setPaymentNotice(null);
+    try {
+      await memberPortalApi.submitUpiPayment({
+        accountNumber: selectedLoan,
+        amount,
+        utr: utr.trim(),
+        payerUpiId: payerUpi.trim() || undefined,
+      });
+      setUtr("");
+      setPayerUpi("");
+      setPaymentAmount("");
+      setSelectedLoan(null);
+      setPaymentNotice("Payment submitted. It is pending staff verification.");
+      await load();
+    } catch (reason) {
+      setPaymentNotice(reason instanceof Error ? reason.message : "Could not submit the payment.");
+    } finally {
+      setPaymentBusy(false);
+    }
+  };
+
+  const openUpiPayment = async (loan: DashboardData["loans"][number]) => {
+    const amount = Number(paymentAmount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setPaymentNotice("Enter the amount before opening UPI apps.");
+      return;
+    }
+    try {
+      const config = await memberPortalApi.getUpiConfig();
+      const params = new URLSearchParams({
+        pa: config.upiId,
+        pn: config.payeeName,
+        am: amount.toFixed(2),
+        tn: `Loan ${loan.accountNumber}`,
+        cu: "INR",
+      });
+      await Linking.openURL(`upi://pay?${params.toString()}`);
+    } catch (reason) {
+      setPaymentNotice(reason instanceof Error ? reason.message : "Could not open UPI.");
     }
   };
 
@@ -158,8 +223,73 @@ export function MemberDashboard() {
                 {loan.nextDueDate ? (
                   <Text style={styles.dueNotice}>Next unpaid installment: {formatDate(loan.nextDueDate)}</Text>
                 ) : null}
+                {loan.status === "Active" ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    style={styles.payButton}
+                    onPress={() => {
+                      setSelectedLoan(loan.accountNumber);
+                      setPaymentAmount(loan.outstanding.toFixed(2));
+                      setPaymentNotice(null);
+                    }}
+                  >
+                    <Text style={styles.payButtonText}>Pay through UPI</Text>
+                  </Pressable>
+                ) : null}
               </View>
             )) : <EmptyText>No loan accounts yet.</EmptyText>}
+
+            {selectedLoan ? (
+              <View style={styles.card}>
+                <Text style={styles.cardTitle}>UPI payment for {selectedLoan}</Text>
+                <Text style={styles.meta}>Pay with any UPI app, then enter the UTR/transaction ID below.</Text>
+                <TextInput
+                  keyboardType="decimal-pad"
+                  placeholder="Amount"
+                  placeholderTextColor={colors.muted}
+                  style={styles.paymentInput}
+                  value={paymentAmount}
+                  onChangeText={setPaymentAmount}
+                />
+                <TextInput
+                  autoCapitalize="characters"
+                  placeholder="UTR / transaction reference"
+                  placeholderTextColor={colors.muted}
+                  style={styles.paymentInput}
+                  value={utr}
+                  onChangeText={setUtr}
+                />
+                <TextInput
+                  autoCapitalize="none"
+                  placeholder="Your UPI ID (optional)"
+                  placeholderTextColor={colors.muted}
+                  style={styles.paymentInput}
+                  value={payerUpi}
+                  onChangeText={setPayerUpi}
+                />
+                {paymentNotice ? <Text style={styles.paymentNotice}>{paymentNotice}</Text> : null}
+                <Pressable
+                  accessibilityRole="button"
+                  style={styles.payButton}
+                  onPress={() => {
+                    const loan = dashboard.loans.find((item) => item.accountNumber === selectedLoan);
+                    if (loan) void openUpiPayment(loan);
+                  }}
+                >
+                  <Text style={styles.payButtonText}>Open UPI app</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={paymentBusy}
+                  style={[styles.payButton, styles.submitPaymentButton]}
+                  onPress={() => void submitUpiPayment()}
+                >
+                  <Text style={styles.payButtonText}>
+                    {paymentBusy ? "Submitting..." : "Submit UTR for verification"}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
 
             <SectionTitle>Applications</SectionTitle>
             {dashboard.applications.length ? dashboard.applications.map((application) => (
@@ -197,6 +327,34 @@ export function MemberDashboard() {
                 <Text style={styles.listAmount}>{currency(payment.amount)}</Text>
               </View>
             )) : <EmptyText>No payments recorded yet.</EmptyText>}
+
+            <SectionTitle>UPI payment claims</SectionTitle>
+            {dashboard.upiPayments.length ? dashboard.upiPayments.map((claim) => (
+              <View key={claim.id} style={styles.card}>
+                <View style={styles.rowBetween}>
+                  <Text style={styles.cardTitle}>{claim.accountNumber}</Text>
+                  <Text
+                    style={[
+                      styles.status,
+                      claim.status === "Pending" ? styles.active
+                        : claim.status === "Verified" ? styles.closed
+                          : styles.rejected,
+                    ]}
+                  >
+                    {claim.status}
+                  </Text>
+                </View>
+                <Text style={styles.meta}>UTR: {claim.utr}</Text>
+                <Text style={styles.meta}>Amount: {currency(claim.amount)}</Text>
+                <Text style={styles.meta}>Submitted: {formatDate(claim.submittedAt)}</Text>
+                {claim.status === "Rejected" && claim.rejectionReason ? (
+                  <Text style={styles.dueNotice}>Reason: {claim.rejectionReason}</Text>
+                ) : null}
+                {claim.status === "Verified" ? (
+                  <Text style={styles.successNotice}>Verified by {claim.reviewedByName ?? "staff"}</Text>
+                ) : null}
+              </View>
+            )) : <EmptyText>No UPI payment claims submitted.</EmptyText>}
           </>
         ) : null}
       </ScrollView>
@@ -259,6 +417,43 @@ const styles = StyleSheet.create({
   loanAmount: { flex: 1 },
   loanValue: { color: colors.ink, fontSize: 13, fontWeight: "800", marginTop: 4 },
   dueNotice: { color: colors.warning, backgroundColor: colors.warningBg, borderRadius: 9, padding: 9, fontSize: 11, fontWeight: "700", marginTop: 12 },
+  rejected: { color: colors.danger, backgroundColor: colors.dangerBg },
+  payButton: {
+    backgroundColor: colors.primary,
+    borderRadius: 12,
+    alignItems: "center",
+    paddingVertical: 12,
+    marginTop: 12,
+  },
+  submitPaymentButton: { backgroundColor: colors.primaryDark },
+  payButtonText: { color: "#FFFFFF", fontSize: 13, fontWeight: "800" },
+  paymentInput: {
+    minHeight: 48,
+    backgroundColor: colors.page,
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 13,
+    color: colors.ink,
+    marginTop: 10,
+  },
+  paymentNotice: {
+    color: colors.primaryDark,
+    backgroundColor: colors.accent,
+    borderRadius: 10,
+    padding: 10,
+    marginTop: 10,
+    fontSize: 12,
+  },
+  successNotice: {
+    color: colors.success,
+    backgroundColor: colors.successBg,
+    borderRadius: 9,
+    padding: 9,
+    marginTop: 8,
+    fontSize: 11,
+    fontWeight: "700",
+  },
   listRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: 14, padding: 13, marginBottom: 8, gap: 8 },
   listMain: { flex: 1 },
   listRight: { alignItems: "flex-end" },
