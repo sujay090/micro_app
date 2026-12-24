@@ -1,39 +1,77 @@
 import { useCallback, useState } from "react";
 import {
   ActivityIndicator,
-  Linking,
   Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
+  useWindowDimensions,
 } from "react-native";
 import { router, useFocusEffect } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ApiError, memberPortalApi } from "../api/client";
 import type { MemberPortalDashboard as DashboardData } from "../api/types";
 import { useAuth } from "../providers/AuthProvider";
-import { colors } from "../theme";
+import { CalendarDays, CircleCheck, Clock3, Landmark, ReceiptText, Smartphone, Wallet, X } from "lucide-react-native";
+import { AccountHeader, Overview, StatusBadge } from "./Workspace";
+import { ActionButton } from "./ActionButton";
+import { PaymentSheet } from "./PaymentSheet";
+import { currency, formatDate } from "../format";
+import { colors, pageContent, panel } from "../theme";
 
-function currency(value: number): string {
-  return new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency: "INR",
-    maximumFractionDigits: 0,
-  }).format(value);
-}
+const tabs = [
+  { label: "Loans", icon: Wallet },
+  { label: "Schedule", icon: CalendarDays },
+  { label: "Payments", icon: ReceiptText },
+] as const;
 
-function formatDate(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.valueOf())
-    ? value
-    : new Intl.DateTimeFormat("en-IN", {
-        day: "numeric",
-        month: "short",
-        year: "numeric",
-      }).format(date);
+type Tab = typeof tabs[number]["label"];
+
+function LoanCard({ loan, onPay }: { loan: DashboardData["loans"][number]; onPay: () => void }) {
+  const { width, fontScale } = useWindowDimensions();
+  const compact = width / fontScale < 380;
+  const progress = loan.payable > 0 ? Math.max(0, Math.min(100, loan.paid / loan.payable * 100)) : 0;
+  return (
+    <View style={styles.card}>
+      <View style={styles.row}>
+        {!compact && <View style={styles.icon}><Landmark color={colors.primary} size={21} /></View>}
+        <View style={styles.main}>
+          <Text style={styles.title}>{loan.accountNumber}</Text>
+          <Text style={styles.meta}>Disbursed {formatDate(loan.loanDate)}</Text>
+        </View>
+        <StatusBadge status={loan.status} />
+      </View>
+      <View style={styles.numbers}>
+        <View style={styles.main}>
+          <Text style={styles.meta}>Amount paid</Text>
+          <Text style={styles.amount} numberOfLines={1} adjustsFontSizeToFit>{currency(loan.paid)}</Text>
+        </View>
+        <View style={styles.right}>
+          <Text style={styles.meta}>Balance</Text>
+          <Text style={styles.amount} numberOfLines={1} adjustsFontSizeToFit>{currency(loan.outstanding)}</Text>
+        </View>
+      </View>
+      {loan.payable > 0 && (
+        <View style={styles.track} accessibilityRole="progressbar" accessibilityLabel="Loan repayment"
+          accessibilityValue={{ min: 0, max: 100, now: Math.floor(progress) }}>
+          <View style={[styles.progress, { width: `${progress}%` }]} />
+        </View>
+      )}
+      <View style={styles.between}>
+        <Text style={styles.meta}>Loan amount {currency(loan.principal)}</Text>
+        {loan.payable > 0 && <Text style={styles.paid}>{Math.floor(progress)}% of {currency(loan.payable)} repaid</Text>}
+      </View>
+      {loan.nextDueDate && (
+        <View style={styles.due}>
+          <CalendarDays size={17} color={colors.warning} />
+          <Text style={styles.dueText}>Next due · {formatDate(loan.nextDueDate)}</Text>
+        </View>
+      )}
+      {loan.status === "Active" && <ActionButton style={styles.pay} icon={Smartphone} label="Pay through UPI" onPress={onPay} />}
+    </View>
+  );
 }
 
 function SectionTitle({ children }: { children: string }) {
@@ -41,17 +79,14 @@ function SectionTitle({ children }: { children: string }) {
 }
 
 export function MemberDashboard() {
-  const { user, logout, expireSession } = useAuth();
+  const { user, expireSession } = useAuth();
   const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [selectedLoan, setSelectedLoan] = useState<string | null>(null);
-  const [paymentAmount, setPaymentAmount] = useState("");
-  const [utr, setUtr] = useState("");
-  const [payerUpi, setPayerUpi] = useState("");
-  const [paymentBusy, setPaymentBusy] = useState(false);
-  const [paymentNotice, setPaymentNotice] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab>("Loans");
+  const [selectedLoan, setSelectedLoan] = useState<DashboardData["loans"][number] | null>(null);
+  const [submitted, setSubmitted] = useState(false);
 
   const load = useCallback(async () => {
     setError(null);
@@ -74,71 +109,6 @@ export function MemberDashboard() {
     void load();
   }, [load]));
 
-  const handleLogout = async () => {
-    try {
-      await logout();
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not log out.");
-    }
-  };
-
-  const submitUpiPayment = async () => {
-    if (!selectedLoan) {
-      setPaymentNotice("Choose a loan account.");
-      return;
-    }
-    const amount = Number(paymentAmount);
-    if (!Number.isFinite(amount) || amount <= 0) {
-      setPaymentNotice("Enter a valid payment amount.");
-      return;
-    }
-    if (!/^[A-Za-z0-9]{6,200}$/.test(utr.trim())) {
-      setPaymentNotice("Enter a valid UTR/transaction reference.");
-      return;
-    }
-    setPaymentBusy(true);
-    setPaymentNotice(null);
-    try {
-      await memberPortalApi.submitUpiPayment({
-        accountNumber: selectedLoan,
-        amount,
-        utr: utr.trim(),
-        payerUpiId: payerUpi.trim() || undefined,
-      });
-      setUtr("");
-      setPayerUpi("");
-      setPaymentAmount("");
-      setSelectedLoan(null);
-      setPaymentNotice("Payment submitted. It is pending staff verification.");
-      await load();
-    } catch (reason) {
-      setPaymentNotice(reason instanceof Error ? reason.message : "Could not submit the payment.");
-    } finally {
-      setPaymentBusy(false);
-    }
-  };
-
-  const openUpiPayment = async (loan: DashboardData["loans"][number]) => {
-    const amount = Number(paymentAmount);
-    if (!Number.isFinite(amount) || amount <= 0) {
-      setPaymentNotice("Enter the amount before opening UPI apps.");
-      return;
-    }
-    try {
-      const config = await memberPortalApi.getUpiConfig();
-      const params = new URLSearchParams({
-        pa: config.upiId,
-        pn: config.payeeName,
-        am: amount.toFixed(2),
-        tn: `Loan ${loan.accountNumber}`,
-        cu: "INR",
-      });
-      await Linking.openURL(`upi://pay?${params.toString()}`);
-    } catch (reason) {
-      setPaymentNotice(reason instanceof Error ? reason.message : "Could not open UPI.");
-    }
-  };
-
   if (loading) {
     return (
       <SafeAreaView style={styles.safeArea}>
@@ -155,7 +125,8 @@ export function MemberDashboard() {
   return (
     <SafeAreaView style={styles.safeArea}>
       <ScrollView
-        contentContainerStyle={styles.content}
+        key={tab}
+        contentContainerStyle={pageContent}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -163,220 +134,122 @@ export function MemberDashboard() {
               setRefreshing(true);
               void load();
             }}
-            tintColor={colors.primary}
+            tintColor={colors.primary} colors={[colors.primary]}
           />
         }
       >
-        <View style={styles.header}>
-          <View style={styles.headerText}>
-            <Text style={styles.eyebrow}>MEMBER PORTAL</Text>
-            <Text style={styles.title}>Hello, {dashboard?.profile.name.split(" ")[0] ?? user?.name}</Text>
-            <Text style={styles.subtitle}>
-              {dashboard?.profile.memberNumber} · {dashboard?.profile.branch || "Branch not assigned"}
-            </Text>
-          </View>
-          <Pressable accessibilityRole="button" onPress={() => void handleLogout()} style={styles.logout}>
-            <Text style={styles.logoutText}>Log out</Text>
-          </Pressable>
-        </View>
-
-        {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-
-        {dashboard ? (
+        <AccountHeader role="Member" name={dashboard?.profile.name ?? user?.name ?? "Member"} />
+        {error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
+        {!dashboard && <ActionButton label="Try again" variant="secondary" onPress={load} />}
+        {dashboard && tab === "Loans" && (
           <>
-            <View style={styles.summaryCard}>
-              <Text style={styles.summaryLabel}>TOTAL OUTSTANDING</Text>
-              <Text style={styles.summaryAmount}>{currency(totalOutstanding)}</Text>
-              <View style={styles.summaryDivider} />
-              <View style={styles.summaryBottom}>
-                <Text style={styles.summaryMeta}>Active loans</Text>
-                <Text style={styles.summaryMetaValue}>{activeLoans.length}</Text>
-                <Text style={styles.summaryMeta}>Applications</Text>
-                <Text style={styles.summaryMetaValue}>{dashboard.applications.length}</Text>
-              </View>
-            </View>
-
-            <SectionTitle>My profile</SectionTitle>
-            <View style={styles.card}>
-              <ProfileRow label="Member number" value={dashboard.profile.memberNumber} />
-              <ProfileRow label="Registered mobile" value={dashboard.profile.mobileNumber} />
-              {dashboard.profile.email ? <ProfileRow label="Email" value={dashboard.profile.email} /> : null}
-              <ProfileRow label="Member status" value={dashboard.profile.registrationStatus} />
-              <ProfileRow label="Registered" value={formatDate(dashboard.profile.registrationDate)} last />
-            </View>
-
+            <Overview label="Total outstanding" value={currency(totalOutstanding)}
+              caption={`${activeLoans.length} active loan${activeLoans.length === 1 ? "" : "s"} · ${dashboard.applications.length} application${dashboard.applications.length === 1 ? "" : "s"}`} />
             <SectionTitle>My loans</SectionTitle>
             {dashboard.loans.length ? dashboard.loans.map((loan) => (
-              <View key={loan.accountNumber} style={styles.card}>
-                <View style={styles.rowBetween}>
-                  <Text style={styles.cardTitle}>{loan.accountNumber}</Text>
-                  <Text style={[styles.status, loan.status === "Active" ? styles.active : styles.closed]}>
-                    {loan.status}
-                  </Text>
-                </View>
-                <Text style={styles.meta}>Disbursed {formatDate(loan.loanDate)}</Text>
-                <View style={styles.loanNumbers}>
-                  <LoanAmount label="Loan amount" value={currency(loan.principal)} />
-                  <LoanAmount label="Paid" value={currency(loan.paid)} />
-                  <LoanAmount label="Balance" value={currency(loan.outstanding)} />
-                </View>
-                {loan.nextDueDate ? (
-                  <Text style={styles.dueNotice}>Next unpaid installment: {formatDate(loan.nextDueDate)}</Text>
-                ) : null}
-                {loan.status === "Active" ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    style={styles.payButton}
-                    onPress={() => {
-                      setSelectedLoan(loan.accountNumber);
-                      setPaymentAmount(loan.outstanding.toFixed(2));
-                      setPaymentNotice(null);
-                    }}
-                  >
-                    <Text style={styles.payButtonText}>Pay through UPI</Text>
-                  </Pressable>
-                ) : null}
-              </View>
+              <LoanCard key={loan.accountNumber} loan={loan} onPay={() => setSelectedLoan(loan)} />
             )) : <EmptyText>No loan accounts yet.</EmptyText>}
-
-            {selectedLoan ? (
-              <View style={styles.card}>
-                <Text style={styles.cardTitle}>UPI payment for {selectedLoan}</Text>
-                <Text style={styles.meta}>Pay with any UPI app, then enter the UTR/transaction ID below.</Text>
-                <TextInput
-                  keyboardType="decimal-pad"
-                  placeholder="Amount"
-                  placeholderTextColor={colors.muted}
-                  style={styles.paymentInput}
-                  value={paymentAmount}
-                  onChangeText={setPaymentAmount}
-                />
-                <TextInput
-                  autoCapitalize="characters"
-                  placeholder="UTR / transaction reference"
-                  placeholderTextColor={colors.muted}
-                  style={styles.paymentInput}
-                  value={utr}
-                  onChangeText={setUtr}
-                />
-                <TextInput
-                  autoCapitalize="none"
-                  placeholder="Your UPI ID (optional)"
-                  placeholderTextColor={colors.muted}
-                  style={styles.paymentInput}
-                  value={payerUpi}
-                  onChangeText={setPayerUpi}
-                />
-                {paymentNotice ? <Text style={styles.paymentNotice}>{paymentNotice}</Text> : null}
-                <Pressable
-                  accessibilityRole="button"
-                  style={styles.payButton}
-                  onPress={() => {
-                    const loan = dashboard.loans.find((item) => item.accountNumber === selectedLoan);
-                    if (loan) void openUpiPayment(loan);
-                  }}
-                >
-                  <Text style={styles.payButtonText}>Open UPI app</Text>
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={paymentBusy}
-                  style={[styles.payButton, styles.submitPaymentButton]}
-                  onPress={() => void submitUpiPayment()}
-                >
-                  <Text style={styles.payButtonText}>
-                    {paymentBusy ? "Submitting..." : "Submit UTR for verification"}
-                  </Text>
-                </Pressable>
-              </View>
-            ) : null}
-
             <SectionTitle>Applications</SectionTitle>
             {dashboard.applications.length ? dashboard.applications.map((application) => (
               <View key={application.applicationNumber} style={styles.card}>
-                <View style={styles.rowBetween}>
-                  <Text style={styles.cardTitle}>{application.applicationNumber}</Text>
-                  <Text style={styles.status}>{application.status}</Text>
+                <View style={styles.between}>
+                  <Text style={styles.title}>{application.applicationNumber}</Text>
+                  <StatusBadge status={application.status} />
                 </View>
-                <Text style={styles.meta}>Requested {currency(application.requestedAmount)}</Text>
-                <Text style={styles.meta}>Applied {formatDate(application.applicationDate)}</Text>
+                <Text style={styles.amount}>{currency(application.requestedAmount)}</Text>
+                <Text style={styles.meta}>Requested on {formatDate(application.applicationDate)}</Text>
               </View>
             )) : <EmptyText>No loan applications found.</EmptyText>}
-
-            <SectionTitle>Installments</SectionTitle>
-            {dashboard.installments.length ? dashboard.installments.map((installment) => (
-              <View key={`${installment.accountNumber}-${installment.installmentNumber}`} style={styles.listRow}>
-                <View style={styles.listMain}>
-                  <Text style={styles.cardTitle}>Installment {installment.installmentNumber}</Text>
-                  <Text style={styles.meta}>{installment.accountNumber} · Due {formatDate(installment.dueDate)}</Text>
+          </>
+        )}
+        {dashboard && tab === "Schedule" && (
+          <>
+            <Text style={styles.pageTitle}>Installment schedule</Text>
+            {dashboard.installments.length ? dashboard.installments.map((item) => {
+              const paid = item.outstanding <= 0;
+              const Icon = paid ? CircleCheck : Clock3;
+              return (
+                <View key={`${item.accountNumber}-${item.installmentNumber}`} style={styles.record}>
+                  <Icon size={21} color={paid ? colors.success : colors.warning} />
+                  <View style={styles.main}>
+                    <Text style={styles.title}>Installment {item.installmentNumber}</Text>
+                    <Text style={styles.meta}>{item.accountNumber}</Text>
+                    <Text style={styles.meta}>Due {formatDate(item.dueDate)}</Text>
+                  </View>
+                  <View style={styles.right}>
+                    <Text style={styles.title}>{currency(item.amount)}</Text>
+                    <Text style={paid ? styles.paid : styles.dueText}>{paid ? "Paid" : `${currency(item.outstanding)} due`}</Text>
+                  </View>
                 </View>
-                <View style={styles.listRight}>
-                  <Text style={styles.listAmount}>{currency(installment.amount)}</Text>
-                  <Text style={styles.meta}>{installment.outstanding <= 0 ? "Paid" : `${currency(installment.outstanding)} due`}</Text>
-                </View>
+              );
+            }) : <EmptyText>No installment schedule available.</EmptyText>}
+          </>
+        )}
+        {dashboard && tab === "Payments" && (
+          <>
+            <Text style={styles.pageTitle}>UPI payment claims</Text>
+            {submitted && (
+              <View style={styles.notice}>
+                <Text accessibilityRole="alert" style={styles.success}>Payment submitted. Staff verification is pending.</Text>
+                <Pressable accessibilityRole="button" accessibilityLabel="Dismiss confirmation" hitSlop={12} onPress={() => setSubmitted(false)}>
+                  <X size={18} color={colors.success} />
+                </Pressable>
               </View>
-            )) : <EmptyText>No installment schedule available.</EmptyText>}
-
-            <SectionTitle>Payment history</SectionTitle>
-            {dashboard.payments.length ? dashboard.payments.map((payment, index) => (
-              <View key={`${payment.accountNumber}-${payment.date}-${index}`} style={styles.listRow}>
-                <View style={styles.listMain}>
-                  <Text style={styles.cardTitle}>{payment.accountNumber}</Text>
-                  <Text style={styles.meta}>{formatDate(payment.date)} · {payment.paymentMethod}</Text>
-                </View>
-                <Text style={styles.listAmount}>{currency(payment.amount)}</Text>
-              </View>
-            )) : <EmptyText>No payments recorded yet.</EmptyText>}
-
-            <SectionTitle>UPI payment claims</SectionTitle>
+            )}
             {dashboard.upiPayments.length ? dashboard.upiPayments.map((claim) => (
               <View key={claim.id} style={styles.card}>
-                <View style={styles.rowBetween}>
-                  <Text style={styles.cardTitle}>{claim.accountNumber}</Text>
-                  <Text
-                    style={[
-                      styles.status,
-                      claim.status === "Pending" ? styles.active
-                        : claim.status === "Verified" ? styles.closed
-                          : styles.rejected,
-                    ]}
-                  >
-                    {claim.status}
-                  </Text>
+                <View style={styles.between}>
+                  <Text style={styles.title}>{claim.accountNumber}</Text>
+                  <StatusBadge status={claim.status} />
                 </View>
-                <Text style={styles.meta}>UTR: {claim.utr}</Text>
-                <Text style={styles.meta}>Amount: {currency(claim.amount)}</Text>
-                <Text style={styles.meta}>Submitted: {formatDate(claim.submittedAt)}</Text>
-                {claim.status === "Rejected" && claim.rejectionReason ? (
-                  <Text style={styles.dueNotice}>Reason: {claim.rejectionReason}</Text>
-                ) : null}
-                {claim.status === "Verified" ? (
-                  <Text style={styles.successNotice}>Verified by {claim.reviewedByName ?? "staff"}</Text>
-                ) : null}
+                <Text style={styles.amount}>{currency(claim.amount)}</Text>
+                <Text style={styles.meta}>UTR · {claim.utr}</Text>
+                {claim.selectedInstallmentNumber !== null && <Text style={styles.meta}>Installment {claim.selectedInstallmentNumber}</Text>}
+                <Text style={styles.meta}>Submitted {formatDate(claim.submittedAt)}</Text>
+                {claim.status === "Rejected" && claim.rejectionReason && <Text style={styles.error}>{claim.rejectionReason}</Text>}
+                {claim.status === "Verified" && <Text style={styles.paid}>Verified by {claim.reviewedByName ?? "staff"}</Text>}
               </View>
             )) : <EmptyText>No UPI payment claims submitted.</EmptyText>}
+            <SectionTitle>Payment history</SectionTitle>
+            {dashboard.payments.length ? dashboard.payments.map((payment, index) => (
+              <View key={`${payment.accountNumber}-${payment.date}-${index}`} style={styles.record}>
+                <View style={styles.main}>
+                  <Text style={styles.title}>{payment.accountNumber}</Text>
+                  <Text style={styles.meta}>{formatDate(payment.date)} · {payment.paymentMethod}</Text>
+                </View>
+                <Text style={styles.title}>{currency(payment.amount)}</Text>
+              </View>
+            )) : <EmptyText>No payments recorded yet.</EmptyText>}
           </>
-        ) : null}
+        )}
       </ScrollView>
+      {dashboard && (
+        <View style={styles.tabs} accessibilityRole="tablist">
+          {tabs.map(({ label, icon: Icon }) => {
+            const selected = label === tab;
+            const color = selected ? colors.primary : colors.muted;
+            return (
+              <Pressable key={label} accessibilityRole="tab" accessibilityState={{ selected }} style={styles.tab}
+                onPress={() => { setTab(label); setSubmitted(false); }}>
+                <View style={[styles.tabIcon, selected && styles.selectedTab]}>
+                  <Icon size={22} color={color} strokeWidth={selected ? 2.4 : 1.8} />
+                </View>
+                <Text style={[styles.tabLabel, { color }]}>{label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      )}
+      {dashboard && selectedLoan && (
+        <PaymentSheet loan={selectedLoan} installments={dashboard.installments} onClose={() => setSelectedLoan(null)}
+          onSubmitted={() => {
+            setSelectedLoan(null);
+            setTab("Payments");
+            setSubmitted(true);
+            void load();
+          }} />
+      )}
     </SafeAreaView>
-  );
-}
-
-function ProfileRow({ label, value, last = false }: { label: string; value: string; last?: boolean }) {
-  return (
-    <View style={[styles.profileRow, !last && styles.profileBorder]}>
-      <Text style={styles.meta}>{label}</Text>
-      <Text style={styles.profileValue}>{value}</Text>
-    </View>
-  );
-}
-
-function LoanAmount({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={styles.loanAmount}>
-      <Text style={styles.meta}>{label}</Text>
-      <Text style={styles.loanValue}>{value}</Text>
-    </View>
   );
 }
 
@@ -387,77 +260,32 @@ function EmptyText({ children }: { children: string }) {
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.page },
   centered: { flex: 1, alignItems: "center", justifyContent: "center" },
-  content: { padding: 20, paddingTop: 12, paddingBottom: 36 },
-  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 22 },
-  headerText: { flex: 1, paddingRight: 10 },
-  eyebrow: { color: colors.primary, fontSize: 11, letterSpacing: 1.5, fontWeight: "800" },
-  title: { color: colors.ink, fontSize: 26, fontWeight: "800", marginTop: 6 },
-  subtitle: { color: colors.muted, fontSize: 12, marginTop: 5 },
-  logout: { backgroundColor: colors.surface, borderRadius: 12, paddingVertical: 10, paddingHorizontal: 13, borderWidth: 1, borderColor: colors.border },
-  logoutText: { color: colors.ink, fontSize: 12, fontWeight: "700" },
-  summaryCard: { backgroundColor: colors.ink, borderRadius: 20, padding: 20, marginBottom: 24 },
-  summaryLabel: { color: "#B8C7D9", fontSize: 10, letterSpacing: 1.2, fontWeight: "700" },
-  summaryAmount: { color: "#FFFFFF", fontSize: 30, fontWeight: "800", marginTop: 8 },
-  summaryDivider: { height: 1, backgroundColor: "rgba(255,255,255,0.2)", marginVertical: 16 },
-  summaryBottom: { flexDirection: "row", alignItems: "center", gap: 8 },
-  summaryMeta: { color: "#B8C7D9", fontSize: 11 },
-  summaryMetaValue: { color: "#FFFFFF", fontSize: 15, fontWeight: "800", marginRight: 12 },
-  sectionTitle: { color: colors.ink, fontSize: 17, fontWeight: "800", marginTop: 8, marginBottom: 10 },
-  card: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: 16, padding: 15, marginBottom: 10 },
-  rowBetween: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
-  cardTitle: { color: colors.ink, fontSize: 14, fontWeight: "800", flexShrink: 1 },
-  status: { color: colors.primaryDark, backgroundColor: colors.accent, fontSize: 10, fontWeight: "800", overflow: "hidden", borderRadius: 9, paddingVertical: 5, paddingHorizontal: 8 },
-  active: { color: colors.warning, backgroundColor: colors.warningBg },
-  closed: { color: colors.success, backgroundColor: colors.successBg },
-  meta: { color: colors.muted, fontSize: 11, marginTop: 5 },
-  profileRow: { paddingVertical: 10 },
-  profileBorder: { borderBottomColor: colors.border, borderBottomWidth: 1 },
-  profileValue: { color: colors.ink, fontSize: 13, fontWeight: "700", marginTop: 3 },
-  loanNumbers: { flexDirection: "row", marginTop: 16, gap: 8 },
-  loanAmount: { flex: 1 },
-  loanValue: { color: colors.ink, fontSize: 13, fontWeight: "800", marginTop: 4 },
-  dueNotice: { color: colors.warning, backgroundColor: colors.warningBg, borderRadius: 9, padding: 9, fontSize: 11, fontWeight: "700", marginTop: 12 },
-  rejected: { color: colors.danger, backgroundColor: colors.dangerBg },
-  payButton: {
-    backgroundColor: colors.primary,
-    borderRadius: 12,
-    alignItems: "center",
-    paddingVertical: 12,
-    marginTop: 12,
-  },
-  submitPaymentButton: { backgroundColor: colors.primaryDark },
-  payButtonText: { color: "#FFFFFF", fontSize: 13, fontWeight: "800" },
-  paymentInput: {
-    minHeight: 48,
-    backgroundColor: colors.page,
-    borderColor: colors.border,
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 13,
-    color: colors.ink,
-    marginTop: 10,
-  },
-  paymentNotice: {
-    color: colors.primaryDark,
-    backgroundColor: colors.accent,
-    borderRadius: 10,
-    padding: 10,
-    marginTop: 10,
-    fontSize: 12,
-  },
-  successNotice: {
-    color: colors.success,
-    backgroundColor: colors.successBg,
-    borderRadius: 9,
-    padding: 9,
-    marginTop: 8,
-    fontSize: 11,
-    fontWeight: "700",
-  },
-  listRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: 14, padding: 13, marginBottom: 8, gap: 8 },
-  listMain: { flex: 1 },
-  listRight: { alignItems: "flex-end" },
-  listAmount: { color: colors.ink, fontSize: 13, fontWeight: "800" },
-  empty: { color: colors.muted, fontSize: 12, padding: 15, backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: 14, marginBottom: 10 },
-  error: { color: colors.danger, backgroundColor: colors.dangerBg, borderRadius: 12, padding: 12, marginBottom: 12, lineHeight: 20 },
+  pageTitle: { color: colors.ink, fontSize: 23, fontWeight: "800", letterSpacing: -0.6, marginVertical: 12 },
+  sectionTitle: { color: colors.ink, fontSize: 20, fontWeight: "800", letterSpacing: -0.4, marginTop: 22, marginBottom: 12 },
+  card: { ...panel, marginBottom: 10 },
+  row: { flexDirection: "row", alignItems: "center", gap: 10 },
+  icon: { width: 42, height: 42, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: colors.accent },
+  title: { color: colors.ink, fontSize: 15, fontWeight: "700", flexShrink: 1 },
+  meta: { color: colors.muted, fontSize: 13, lineHeight: 18, marginTop: 3 },
+  numbers: { flexDirection: "row", gap: 10, marginTop: 18 },
+  amount: { color: colors.ink, fontSize: 20, fontWeight: "800", letterSpacing: -0.4, marginTop: 5 },
+  track: { backgroundColor: colors.border, height: 8, borderRadius: 5, marginTop: 14, marginBottom: 6, overflow: "hidden" },
+  progress: { height: "100%", backgroundColor: "#099B7D", borderRadius: 5 },
+  between: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 6 },
+  paid: { color: colors.success, fontSize: 13, fontWeight: "700", marginTop: 3 },
+  due: { flexDirection: "row", gap: 8, alignItems: "center", backgroundColor: colors.warningBg, borderRadius: 12, padding: 11, marginTop: 16 },
+  dueText: { color: colors.warning, fontSize: 13, fontWeight: "600", flexShrink: 1 },
+  pay: { marginTop: 14 },
+  record: { ...panel, flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 10 },
+  main: { flex: 1 },
+  right: { flexShrink: 1, maxWidth: "48%", alignItems: "flex-end" },
+  empty: { ...panel, color: colors.muted, fontSize: 14, textAlign: "center", paddingVertical: 25 },
+  error: { color: colors.danger, backgroundColor: colors.dangerBg, borderRadius: 12, padding: 12, marginVertical: 12, lineHeight: 20 },
+  notice: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: colors.successBg, padding: 14, marginBottom: 12, borderRadius: 14 },
+  success: { color: colors.success, fontSize: 14, lineHeight: 20, flex: 1 },
+  tabs: { flexDirection: "row", backgroundColor: colors.surface, borderTopColor: colors.border, borderTopWidth: 1, paddingVertical: 8 },
+  tab: { flex: 1, alignItems: "center", gap: 4 },
+  tabIcon: { width: 56, paddingVertical: 5, alignItems: "center", borderRadius: 20 },
+  selectedTab: { backgroundColor: colors.accent },
+  tabLabel: { fontSize: 12, fontWeight: "700", textAlign: "center" },
 });

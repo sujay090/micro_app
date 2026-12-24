@@ -1,0 +1,808 @@
+import { useEffect, useState, type ReactNode } from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type TextInputProps,
+} from "react-native";
+import { router } from "expo-router";
+import * as DocumentPicker from "expo-document-picker";
+import * as ImagePicker from "expo-image-picker";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { agentMemberApi } from "../../api/client";
+import type {
+  MemberBranch,
+  MemberRegistrationAgent,
+  MemberRegistrationPayload,
+} from "../../api/types";
+import { ActionButton } from "../../components/ActionButton";
+import { useAuth } from "../../providers/AuthProvider";
+import { PageHeader } from "../../components/Workspace";
+import { colors, pageContent, panel } from "../../theme";
+
+type RegistrationForm = {
+  firstName: string;
+  lastName: string;
+  guardianName: string;
+  dateOfBirth: string;
+  gender: string;
+  maritalStatus: string;
+  mobileNumber: string;
+  alternateMobile: string;
+  email: string;
+  initialPassword: string;
+  confirmPassword: string;
+  registrationDate: string;
+  registrationBranch: string;
+  registeredByEmployeeId: string;
+  presentAddress: string;
+  aadhaarNumber: string;
+  panNumber: string;
+};
+
+type SelectedFile = {
+  uri: string;
+  name: string;
+  mimeType?: string | null;
+  size?: number;
+};
+
+type FileField =
+  | "photograph"
+  | "idProof"
+  | "panCard"
+  | "aadhaarCard";
+
+type Choice = { label: string; value: string };
+
+const genderOptions: Choice[] = [
+  { label: "Female", value: "female" },
+  { label: "Male", value: "male" },
+  { label: "Other", value: "other" },
+  { label: "Prefer not to say", value: "prefer_not_to_say" },
+];
+
+const maritalOptions: Choice[] = [
+  { label: "Not specified", value: "" },
+  { label: "Single", value: "single" },
+  { label: "Married", value: "married" },
+  { label: "Widowed", value: "widowed" },
+  { label: "Divorced", value: "divorced" },
+  { label: "Separated", value: "separated" },
+];
+
+function localDate(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+function createInitialForm(employeeId: string, branchId = ""): RegistrationForm {
+  return {
+    firstName: "",
+    lastName: "",
+    guardianName: "",
+    dateOfBirth: "",
+    gender: "",
+    maritalStatus: "",
+    mobileNumber: "",
+    alternateMobile: "",
+    email: "",
+    initialPassword: "",
+    confirmPassword: "",
+    registrationDate: localDate(),
+    registrationBranch: branchId,
+    registeredByEmployeeId: employeeId,
+    presentAddress: "",
+    aadhaarNumber: "",
+    panNumber: "",
+  };
+}
+
+function isValidDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day;
+}
+
+function isFutureDate(value: string): boolean {
+  return value > new Date().toISOString().slice(0, 10);
+}
+
+function optionalValue(value: string): string | null {
+  return value.trim() || null;
+}
+
+function Section({
+  number,
+  title,
+  description,
+  children,
+}: {
+  number: string;
+  title: string;
+  description?: string;
+  children: ReactNode;
+}) {
+  return (
+    <View style={styles.section}>
+      <View style={styles.sectionHeading}>
+        <Text style={styles.sectionNumber}>{number}</Text>
+        <View style={styles.sectionHeadingCopy}>
+          <Text style={styles.sectionTitle}>{title}</Text>
+          {description ? <Text style={styles.sectionDescription}>{description}</Text> : null}
+        </View>
+      </View>
+      <View style={styles.sectionFields}>{children}</View>
+    </View>
+  );
+}
+
+function Field({
+  label,
+  value,
+  onChangeText,
+  placeholder,
+  keyboardType,
+  secureTextEntry = false,
+  showPasswordToggle = false,
+  multiline = false,
+  maxLength,
+  editable = true,
+  autoCapitalize,
+}: {
+  label: string;
+  value: string;
+  onChangeText: (value: string) => void;
+  placeholder?: string;
+  keyboardType?: TextInputProps["keyboardType"];
+  secureTextEntry?: boolean;
+  showPasswordToggle?: boolean;
+  multiline?: boolean;
+  maxLength?: number;
+  editable?: boolean;
+  autoCapitalize?: TextInputProps["autoCapitalize"];
+}) {
+  const [passwordVisible, setPasswordVisible] = useState(false);
+
+  const [focused, setFocused] = useState(false);
+  return (
+    <View style={styles.fieldWrap}>
+      <Text style={styles.label}>{label}</Text>
+      <View style={showPasswordToggle ? styles.passwordInputWrap : undefined}>
+        <TextInput
+          accessibilityLabel={label}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          style={[
+            styles.input, focused && styles.focused,
+            showPasswordToggle && styles.passwordInput,
+            multiline && styles.multiline,
+          ]}
+          value={value}
+          onChangeText={onChangeText}
+          placeholder={placeholder}
+          placeholderTextColor={colors.muted}
+          keyboardType={keyboardType}
+          secureTextEntry={secureTextEntry && !passwordVisible}
+          editable={editable}
+          autoCapitalize={autoCapitalize}
+          multiline={multiline}
+          textAlignVertical={multiline ? "top" : "center"}
+          maxLength={maxLength}
+        />
+        {showPasswordToggle ? (
+          <Pressable
+            style={styles.passwordToggle}
+            accessibilityRole="button"
+            accessibilityLabel={passwordVisible ? "Hide password" : "Show password"}
+            accessibilityState={{ selected: passwordVisible }}
+            onPress={() => setPasswordVisible((visible) => !visible)}
+          >
+            <Text style={styles.passwordToggleText}>{passwordVisible ? "Hide" : "Show"}</Text>
+          </Pressable>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
+function ChoiceField({
+  label,
+  value,
+  options,
+  placeholder,
+  onChange,
+  disabled = false,
+}: {
+  label: string;
+  value: string;
+  options: Choice[];
+  placeholder: string;
+  onChange: (value: string) => void;
+  disabled?: boolean;
+}) {
+  const [visible, setVisible] = useState(false);
+  const selectedLabel = options.find((option) => option.value === value)?.label;
+
+  return (
+    <>
+      <View style={styles.fieldWrap}>
+        <Text style={styles.label}>{label}</Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${label}: ${selectedLabel ?? placeholder}`}
+          disabled={disabled}
+          onPress={() => setVisible(true)}
+          style={[styles.input, styles.choiceButton, disabled && styles.disabled]}
+        >
+          <Text style={[styles.choiceText, !selectedLabel && styles.placeholder]}>
+            {selectedLabel ?? placeholder}
+          </Text>
+          <Text style={styles.choiceChevron}>⌄</Text>
+        </Pressable>
+      </View>
+      <Modal
+        visible={visible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setVisible(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>{label}</Text>
+            <FlatList
+              data={options}
+              keyExtractor={(option) => option.value || "empty"}
+              renderItem={({ item }) => (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    onChange(item.value);
+                    setVisible(false);
+                  }}
+                  style={styles.modalOption}
+                >
+                  <Text style={styles.modalOptionText}>{item.label}</Text>
+                  {value === item.value ? <Text style={styles.modalCheck}>✓</Text> : null}
+                </Pressable>
+              )}
+            />
+            <Pressable accessibilityRole="button" onPress={() => setVisible(false)} style={styles.modalClose}>
+              <Text style={styles.modalCloseText}>Cancel</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
+    </>
+  );
+}
+
+export default function RegisterMemberScreen() {
+  const { user } = useAuth();
+  const canReadBranches = Boolean(user?.permissions.includes("branches.read"));
+  const canUploadFiles = Boolean(user?.permissions.includes("member_files.upload"));
+  const currentUserId = user?.id ?? "";
+  const [form, setForm] = useState(() => createInitialForm(user?.id ?? ""));
+  const [branches, setBranches] = useState<MemberBranch[]>([]);
+  const [agents, setAgents] = useState<MemberRegistrationAgent[]>([]);
+  const [branchError, setBranchError] = useState<string | null>(null);
+  const [agentError, setAgentError] = useState<string | null>(null);
+  const [branchesLoading, setBranchesLoading] = useState(canReadBranches);
+  const [agentsLoading, setAgentsLoading] = useState(true);
+  const [files, setFiles] = useState<Partial<Record<FileField, SelectedFile>>>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [createdMemberNumber, setCreatedMemberNumber] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void agentMemberApi.registrationAgents()
+      .then(({ data }) => {
+        if (!active) return;
+        setAgents(data);
+        if (data.length && !data.some((agent) => agent.id === currentUserId)) {
+          setForm((current) => ({
+            ...current,
+            registeredByEmployeeId: data.some((agent) => agent.id === current.registeredByEmployeeId)
+              ? current.registeredByEmployeeId
+              : data[0].id,
+          }));
+        }
+      })
+      .catch((reason: unknown) => {
+        if (active) setAgentError(reason instanceof Error ? reason.message : "Could not load employees.");
+      })
+      .finally(() => {
+        if (active) setAgentsLoading(false);
+      });
+
+    if (canReadBranches) {
+      void agentMemberApi.branches()
+        .then(({ data }) => {
+          if (!active) return;
+          setBranches(data);
+          const defaultBranch = data.find((branch) => branch.is_active && branch.is_default);
+          if (defaultBranch) {
+            setForm((current) => ({
+              ...current,
+              registrationBranch: current.registrationBranch || defaultBranch.id,
+            }));
+          }
+        })
+        .catch((reason: unknown) => {
+          if (active) setBranchError(reason instanceof Error ? reason.message : "Could not load branches.");
+        })
+        .finally(() => {
+          if (active) setBranchesLoading(false);
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [canReadBranches, currentUserId]);
+
+  const update = <K extends keyof RegistrationForm>(key: K, value: string) => {
+    setForm((current) => ({ ...current, [key]: value }));
+  };
+
+  const setFile = (field: FileField, file: SelectedFile) => {
+    setFiles((current) => ({ ...current, [field]: file }));
+  };
+
+  const pickPhoto = async (useCamera: boolean) => {
+    setError(null);
+    try {
+      if (useCamera) {
+        const permission = await ImagePicker.requestCameraPermissionsAsync();
+        if (!permission.granted) {
+          setError("Camera access is needed to take the member photograph.");
+          return;
+        }
+      } else {
+        const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!permission.granted) {
+          setError("Photo library access is needed to select the member photograph.");
+          return;
+        }
+      }
+      const result = useCamera
+        ? await ImagePicker.launchCameraAsync({ mediaTypes: ["images"], quality: 0.8 })
+        : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 0.8 });
+      if (result.canceled || !result.assets[0]) return;
+      const asset = result.assets[0];
+      const ext = asset.uri.split(".").pop()?.toLowerCase();
+      const mimeType = asset.mimeType?.toLowerCase() ??
+        (ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : ext === "jpg" || ext === "jpeg" ? "image/jpeg" : "");
+      if (!["image/jpeg", "image/png", "image/webp"].includes(mimeType)) {
+        setError("Choose a JPEG, PNG, or WebP photograph.");
+        return;
+      }
+      setFile("photograph", {
+        uri: asset.uri,
+        name: asset.fileName ?? `member-photo.${mimeType === "image/png" ? "png" : mimeType === "image/webp" ? "webp" : "jpg"}`,
+        mimeType,
+        size: asset.fileSize,
+      });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not open the photo picker.");
+    }
+  };
+
+  const choosePhoto = () => {
+    Alert.alert("Member photograph", "Take a new photo or select an existing image.", [
+      { text: "Take photo", onPress: () => void pickPhoto(true) },
+      { text: "Choose from gallery", onPress: () => void pickPhoto(false) },
+      { text: "Cancel", style: "cancel" },
+    ]);
+  };
+
+  const pickDocument = async (field: Exclude<FileField, "photograph">) => {
+    setError(null);
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ["application/pdf", "image/jpeg", "image/png"],
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+      if (result.canceled || !result.assets[0]) return;
+      const asset = result.assets[0];
+      const ext = asset.name.split(".").pop()?.toLowerCase();
+      const mimeType = asset.mimeType?.toLowerCase() ??
+        (ext === "pdf" ? "application/pdf" : ext === "png" ? "image/png" : ext === "jpg" || ext === "jpeg" ? "image/jpeg" : "");
+      if (!["application/pdf", "image/jpeg", "image/png"].includes(mimeType)) {
+        setError("Choose a PDF, JPEG, or PNG document.");
+        return;
+      }
+      setFile(field, {
+        uri: asset.uri,
+        name: asset.name,
+        mimeType,
+        size: asset.size,
+      });
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not open the document picker.");
+    }
+  };
+
+  const promptForFile = (field: FileField) => {
+    if (!canUploadFiles) return;
+    if (field === "photograph") choosePhoto();
+    else void pickDocument(field);
+  };
+
+  const fileButton = (field: FileField, label: string) => (
+    <Pressable
+      accessibilityRole="button"
+      disabled={!canUploadFiles}
+      onPress={() => promptForFile(field)}
+      style={[styles.fileButton, !canUploadFiles && styles.disabled]}
+    >
+      <Text style={styles.fileTitle}>{label}</Text>
+      <Text style={styles.fileName}>
+        {files[field]?.name ?? (canUploadFiles ? "Tap to select (PDF/JPG/PNG)" : "Upload permission required")}
+      </Text>
+    </Pressable>
+  );
+
+  const resetForm = () => {
+    const defaultBranch = branches.find((branch) => branch.is_active && branch.is_default);
+    setForm(createInitialForm(user?.id ?? "", defaultBranch?.id ?? ""));
+    setFiles({});
+    setCreatedMemberNumber(null);
+    setError(null);
+  };
+
+  const submit = async () => {
+    if (!form.firstName.trim() || !form.lastName.trim() ||
+      !form.guardianName.trim() || !form.mobileNumber.trim() || !form.email.trim()) {
+      setError("Complete all required personal information fields.");
+      return;
+    }
+    if (form.initialPassword.length < 4 || form.initialPassword.length > 8) {
+      setError("The member password must be between 4 and 8 characters.");
+      return;
+    }
+    if (form.initialPassword !== form.confirmPassword) {
+      setError("The member passwords do not match.");
+      return;
+    }
+    if (!isValidDate(form.dateOfBirth)) {
+      setError("Enter a valid date of birth in YYYY-MM-DD format.");
+      return;
+    }
+    if (isFutureDate(form.dateOfBirth)) {
+      setError("Birth dates cannot be in the future.");
+      return;
+    }
+    if (form.aadhaarNumber && !/^\d{12}$/.test(form.aadhaarNumber)) {
+      setError("Aadhaar number must contain exactly 12 digits.");
+      return;
+    }
+    if (!genderOptions.some((option) => option.value === form.gender)) {
+      setError("Select the member's gender.");
+      return;
+    }
+    if (form.mobileNumber.replace(/\D/g, "").length < 7 ||
+      (form.alternateMobile && form.alternateMobile.replace(/\D/g, "").length < 7)) {
+      setError("Enter valid mobile numbers (at least 7 digits).");
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
+      setError("Enter a valid email address.");
+      return;
+    }
+    if (agents.length > 0 && !agents.some((agent) => agent.id === form.registeredByEmployeeId)) {
+      setError("Select an active registration employee.");
+      return;
+    }
+    if (form.registrationDate && !isValidDate(form.registrationDate)) {
+      setError("Enter a valid registration date in YYYY-MM-DD format.");
+      return;
+    }
+    if (Object.keys(files).length > 0 && !canUploadFiles) {
+      setError("Your account needs member_files.upload permission to upload supporting files.");
+      return;
+    }
+
+    setBusy(true);
+    setError(null);
+    try {
+      const uploaded: Partial<Record<FileField, string>> = {};
+      for (const field of Object.keys(files) as FileField[]) {
+        const file = files[field];
+        if (!file) continue;
+        if (!file.mimeType || !Number.isSafeInteger(file.size) || !file.size || file.size < 1) {
+          throw new Error(`Could not read the file details for ${file.name}. Select it again.`);
+        }
+        const category = field === "photograph" ? "image" : "document";
+        uploaded[field] = await agentMemberApi.uploadFile({
+          uri: file.uri,
+          name: file.name,
+          contentType: file.mimeType,
+          size: file.size,
+        }, category);
+      }
+
+      const aadhaar = form.aadhaarNumber.trim();
+      const pan = form.panNumber.trim();
+      const payload: MemberRegistrationPayload = {
+        first_name: form.firstName.trim(),
+        last_name: form.lastName.trim(),
+        father_or_husband_name: form.guardianName.trim(),
+        date_of_birth: form.dateOfBirth,
+        gender: form.gender as MemberRegistrationPayload["gender"],
+        mobile_number: form.mobileNumber.trim(),
+        marital_status: optionalValue(form.maritalStatus),
+        alternate_mobile_number: optionalValue(form.alternateMobile),
+        email: form.email.trim().toLowerCase(),
+        initial_password: form.initialPassword,
+        registration_date: form.registrationDate || localDate(),
+        registration_status: "draft",
+        member_status: "draft",
+        registered_by_employee_id: form.registeredByEmployeeId || null,
+        present_address: optionalValue(form.presentAddress),
+        ...(form.registrationBranch ? { branch_id: form.registrationBranch } : {}),
+        ...(uploaded.photograph ? { photograph_reference: uploaded.photograph } : {}),
+        ...(uploaded.idProof ? { id_proof_reference: uploaded.idProof } : {}),
+        identity_proof_type: aadhaar ? "aadhaar" : pan ? "pan" : null,
+        ...(aadhaar ? { identity_proof_number: aadhaar } : {}),
+        ...(pan ? { pan } : {}),
+        kyc_document_references: [
+          uploaded.panCard,
+          uploaded.aadhaarCard,
+        ].filter((key): key is string => Boolean(key)),
+      };
+      const { member } = await agentMemberApi.create(payload);
+      if (user?.permissions.includes("members.read")) {
+        router.replace({ pathname: "/member/[id]", params: { id: member.id } });
+      } else {
+        setCreatedMemberNumber(member.member_number);
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not register this member.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!user?.permissions.includes("members.create")) {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <View style={styles.content}>
+          <Text style={styles.title}>Permission required</Text>
+          <Text style={styles.subtitle}>Your account needs members.create permission to register a member.</Text>
+          <ActionButton label="Back" variant="secondary" onPress={() => router.back()} />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  const activeBranches = branches.filter((branch) => branch.is_active);
+  const branchChoices = activeBranches.map((branch) => ({
+    label: `${branch.name}${branch.is_default ? " (default)" : ""}`,
+    value: branch.id,
+  }));
+  const agentChoices = agents.map((agent) => ({
+    label: `${agent.first_name} ${agent.last_name} · ${agent.employee_number}`,
+    value: agent.id,
+  }));
+
+  return (
+    <SafeAreaView style={styles.safeArea}>
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <PageHeader title="Register member" />
+        <Section number="00" title="Registration details">
+          <Field label="Member ID" value="Assigned after saving" onChangeText={() => {}} editable={false} />
+          <Field
+            label="Registration date"
+            value={form.registrationDate}
+            onChangeText={(value) => update("registrationDate", value)}
+            placeholder="YYYY-MM-DD"
+          />
+          {branchesLoading ? (
+            <ActivityIndicator color={colors.primary} style={styles.loading} />
+          ) : branchChoices.length ? (
+            <ChoiceField
+              label="Branch"
+              value={form.registrationBranch}
+              options={branchChoices}
+              placeholder="Select branch"
+              onChange={(value) => update("registrationBranch", value)}
+            />
+          ) : (
+            <Text style={styles.hint}>
+              {branchError ?? "The server will assign the default active branch."}
+            </Text>
+          )}
+          {branchError && branchChoices.length ? <Text style={styles.hint}>{branchError}</Text> : null}
+          {agentsLoading ? (
+            <ActivityIndicator color={colors.primary} style={styles.loading} />
+          ) : agentChoices.length ? (
+            <ChoiceField
+              label="Employee / Agent *"
+              value={form.registeredByEmployeeId}
+              options={agentChoices}
+              placeholder="Select employee"
+              onChange={(value) => update("registeredByEmployeeId", value)}
+            />
+          ) : (
+            <Text style={styles.hint}>
+              {agentError ?? "The signed-in agent will be recorded as the registrant."}
+            </Text>
+          )}
+          {agentError && agentChoices.length ? <Text style={styles.hint}>{agentError}</Text> : null}
+        </Section>
+
+        <Section number="01" title="Personal information">
+          <Field label="First name *" value={form.firstName} onChangeText={(value) => update("firstName", value)} />
+          <Field label="Last name *" value={form.lastName} onChangeText={(value) => update("lastName", value)} />
+          <Field label="Father / husband name *" value={form.guardianName} onChangeText={(value) => update("guardianName", value)} />
+          <Field
+            label="Date of birth *"
+            value={form.dateOfBirth}
+            onChangeText={(value) => update("dateOfBirth", value)}
+            placeholder="YYYY-MM-DD"
+            keyboardType="numbers-and-punctuation"
+          />
+          <ChoiceField
+            label="Gender *"
+            value={form.gender}
+            options={genderOptions}
+            placeholder="Select gender"
+            onChange={(value) => update("gender", value)}
+          />
+          <ChoiceField
+            label="Marital status"
+            value={form.maritalStatus}
+            options={maritalOptions}
+            placeholder="Select marital status"
+            onChange={(value) => update("maritalStatus", value)}
+          />
+          <Field label="Mobile number *" value={form.mobileNumber} onChangeText={(value) => update("mobileNumber", value)} keyboardType="phone-pad" />
+          <Field label="Alternate mobile number" value={form.alternateMobile} onChangeText={(value) => update("alternateMobile", value)} keyboardType="phone-pad" />
+          <Field label="Email address *" value={form.email} onChangeText={(value) => update("email", value)} keyboardType="email-address" autoCapitalize="none" />
+          <Field label="Address" value={form.presentAddress} onChangeText={(value) => update("presentAddress", value)} multiline />
+        </Section>
+
+        <Section
+          number="02"
+          title="KYC & identity verification"
+          description="Add Aadhaar and PAN details with their documents, a passport photo, and one ID proof."
+        >
+          <Field
+            label="Aadhaar number"
+            value={form.aadhaarNumber}
+            onChangeText={(value) => update("aadhaarNumber", value.replace(/\D/g, "").slice(0, 12))}
+            keyboardType="number-pad"
+            maxLength={12}
+          />
+          <Field
+            label="PAN number"
+            value={form.panNumber}
+            onChangeText={(value) => update("panNumber", value.toUpperCase())}
+            autoCapitalize="characters"
+          />
+          {fileButton("panCard", "PAN Card")}
+          {fileButton("aadhaarCard", "Aadhaar Card")}
+          {fileButton("photograph", "Passport Photo")}
+          {fileButton("idProof", "ID Proof")}
+          {!canUploadFiles ? (
+            <Text style={styles.hint}>Your employee account needs member_files.upload permission to attach supporting files.</Text>
+          ) : null}
+        </Section>
+
+        <Section
+          number="03"
+          title="Member account access"
+          description="Set the initial password and hand it to the member securely. Do not send the password by email."
+        >
+          <Field
+            label="Initial password *"
+            value={form.initialPassword}
+            onChangeText={(value) => update("initialPassword", value)}
+            placeholder="4 to 8 characters"
+            secureTextEntry
+            showPasswordToggle
+            maxLength={8}
+            autoCapitalize="none"
+          />
+          <Field
+            label="Confirm password *"
+            value={form.confirmPassword}
+            onChangeText={(value) => update("confirmPassword", value)}
+            placeholder="Re-enter initial password"
+            secureTextEntry
+            showPasswordToggle
+            maxLength={8}
+            autoCapitalize="none"
+          />
+        </Section>
+
+        {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
+        {createdMemberNumber ? (
+          <Text style={styles.success}>
+            Member {createdMemberNumber} registered. Your account does not have permission to view member profiles.
+          </Text>
+        ) : null}
+        <View style={styles.actions}>
+          <ActionButton
+            label={createdMemberNumber ? "Register another member" : "Reset form"}
+            variant="secondary"
+            disabled={busy}
+            onPress={() => {
+              if (createdMemberNumber) resetForm();
+              else {
+                const defaultBranch = branches.find((branch) => branch.is_active && branch.is_default);
+                setForm(createInitialForm(user.id, defaultBranch?.id ?? ""));
+                setFiles({});
+                setError(null);
+              }
+            }}
+          />
+          {!createdMemberNumber ? (
+            <ActionButton label="Save member" busy={busy} onPress={() => void submit()} />
+          ) : null}
+        </View>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: { flex: 1, backgroundColor: colors.page },
+  content: pageContent,
+  title: { color: colors.ink, fontSize: 26, fontWeight: "800", marginTop: 7 },
+  subtitle: { color: colors.muted, fontSize: 13, lineHeight: 19, marginTop: 5 },
+  section: { ...panel, marginBottom: 14 },
+  sectionHeading: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 12 },
+  sectionNumber: { color: colors.primaryDark, backgroundColor: colors.accent, borderRadius: 10, overflow: "hidden", paddingVertical: 6, paddingHorizontal: 8, fontSize: 13, fontWeight: "800" },
+  sectionHeadingCopy: { flex: 1 },
+  sectionTitle: { color: colors.ink, fontSize: 17, fontWeight: "800" },
+  sectionDescription: { color: colors.muted, fontSize: 13, lineHeight: 19, marginTop: 4 },
+  sectionFields: { gap: 6 },
+  fieldWrap: { marginTop: 7 },
+  label: { color: colors.ink, fontSize: 13, fontWeight: "700", marginBottom: 7 },
+  focused: { borderColor: colors.primary, backgroundColor: colors.surface },
+  input: { minHeight: 50, backgroundColor: colors.page, borderColor: colors.border, borderWidth: 1, borderRadius: 13, paddingHorizontal: 12, color: colors.ink, fontSize: 15 },
+  passwordInputWrap: { position: "relative", justifyContent: "center" },
+  passwordInput: { paddingRight: 64 },
+  passwordToggle: { position: "absolute", right: 10, paddingVertical: 8, paddingHorizontal: 2 },
+  passwordToggleText: { color: colors.primary, fontSize: 11, fontWeight: "800" },
+  multiline: { minHeight: 78, paddingTop: 11 },
+  choiceButton: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  choiceText: { color: colors.ink, fontSize: 14, flex: 1 },
+  placeholder: { color: colors.muted },
+  choiceChevron: { color: colors.muted, fontSize: 18 },
+  disabled: { opacity: 0.6 },
+  hint: { color: colors.muted, fontSize: 13, lineHeight: 19, marginTop: 8 },
+  loading: { marginVertical: 10 },
+  fileButton: { marginTop: 10, backgroundColor: colors.page, borderColor: colors.border, borderWidth: 1, borderRadius: 12, padding: 12 },
+  fileTitle: { color: colors.ink, fontSize: 14, fontWeight: "700" },
+  fileName: { color: colors.muted, fontSize: 11, marginTop: 5 },
+  consentRow: { flexDirection: "row", alignItems: "flex-start", gap: 10, paddingVertical: 8 },
+  checkbox: { width: 22, height: 22, borderRadius: 6, borderColor: colors.border, borderWidth: 1, backgroundColor: colors.page, alignItems: "center", justifyContent: "center" },
+  checkboxChecked: { backgroundColor: colors.primary, borderColor: colors.primary },
+  checkboxTick: { color: "#FFFFFF", fontSize: 14, fontWeight: "900" },
+  consentText: { flex: 1, color: colors.ink, fontSize: 12, lineHeight: 18 },
+  actions: { gap: 10, marginTop: 15 },
+  error: { color: colors.danger, backgroundColor: colors.dangerBg, borderRadius: 12, padding: 12, marginTop: 12, lineHeight: 19 },
+  success: { color: colors.success, backgroundColor: colors.successBg, borderRadius: 12, padding: 12, marginTop: 12, lineHeight: 19 },
+  modalBackdrop: { flex: 1, backgroundColor: "rgba(16,42,67,0.45)", justifyContent: "center", padding: 24 },
+  modalCard: { backgroundColor: colors.surface, borderRadius: 18, padding: 16, maxHeight: "75%" },
+  modalTitle: { color: colors.ink, fontSize: 17, fontWeight: "800", marginBottom: 8 },
+  modalOption: { minHeight: 48, flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderBottomColor: colors.border, borderBottomWidth: 1 },
+  modalOptionText: { color: colors.ink, fontSize: 14, flex: 1 },
+  modalCheck: { color: colors.primary, fontSize: 18, fontWeight: "800" },
+  modalClose: { alignItems: "center", paddingVertical: 12, marginTop: 5 },
+  modalCloseText: { color: colors.primaryDark, fontSize: 13, fontWeight: "800" },
+});

@@ -2,7 +2,15 @@ import type {
   AgentApplicationPage,
   DisbursementProof,
   EmployeeUser,
+  MemberBranch,
+  MemberFileUpload,
+  MemberRegistrationAgent,
+  MemberRegistrationPayload,
+  MemberRecord,
+  MemberSummary,
   MemberPortalDashboard,
+  NewPersonalLoanApplication,
+  OwnProfile,
   PersonalLoanApplication,
 } from "./types";
 
@@ -118,6 +126,13 @@ function requestMultipart<T>(path: string, body: FormData): Promise<T> {
 }
 
 export const authApi = {
+  agentLogin(mobile: string, password: string) {
+    return request<{ message: string; user: EmployeeUser }>("/auth/agent/login", {
+      method: "POST",
+      body: JSON.stringify({ mobile, password }),
+    });
+  },
+
   login(identifier: string, password: string) {
     return request<{ message: string; user: EmployeeUser }>("/auth/login", {
       method: "POST",
@@ -125,22 +140,17 @@ export const authApi = {
     });
   },
 
-  requestMemberActivationOtp(mobile: string) {
-    return request<{ message: string }>("/auth/member-activation/request", {
-      method: "POST",
-      body: JSON.stringify({ mobile }),
-    });
-  },
-
-  activateMemberPassword(input: { mobile: string; code: string; password: string }) {
-    return request<{ message: string }>("/auth/member-activation/verify", {
-      method: "POST",
-      body: JSON.stringify(input),
-    });
-  },
-
   currentUser() {
     return request<{ user: EmployeeUser }>("/auth/me");
+  },
+
+  profilePhoto() {
+    return request<{ url: string | null; expires_in?: number }>("/auth/profile/photo");
+  },
+
+  async profile(): Promise<OwnProfile> {
+    const result = await request<{ profile: OwnProfile }>("/auth/profile");
+    return result.profile;
   },
 
   logout() {
@@ -160,6 +170,7 @@ export const memberPortalApi = {
   submitUpiPayment(input: {
     accountNumber: string;
     amount: number;
+    installmentNumber: number;
     utr: string;
     payerUpiId?: string;
     payerName?: string;
@@ -175,7 +186,77 @@ export const memberPortalApi = {
   },
 };
 
+export const agentMemberApi = {
+  branches() {
+    return request<{ data: MemberBranch[] }>("/branches");
+  },
+  registrationAgents() {
+    return request<{ data: MemberRegistrationAgent[] }>("/members/registration-agents");
+  },
+  search(query: string, page = 1, limit = 30) {
+    return request<{
+      data: MemberSummary[];
+      page: number;
+      limit: number;
+      total: number;
+      total_pages: number;
+    }>("/members/search", {
+      method: "POST",
+      body: JSON.stringify({ q: query, page, limit }),
+    });
+  },
+  get(id: string) {
+    return request<{ member: MemberRecord }>(`/members/${encodeURIComponent(id)}`);
+  },
+  getFileUrl(memberId: string, key: string, inline = false) {
+    const query = new URLSearchParams({ key, inline: String(inline) });
+    return request<{ url: string; expires_in: number }>(
+      `/members/${encodeURIComponent(memberId)}/files/download?${query}`,
+    );
+  },
+  create(input: MemberRegistrationPayload) {
+    return request<{ member: MemberRecord }>("/members", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  },
+  async uploadFile(
+    file: { uri: string; name: string; contentType: string; size: number },
+    category: "image" | "document",
+  ) {
+    const upload = await request<MemberFileUpload>("/members/files/upload", {
+      method: "POST",
+      body: JSON.stringify({
+        category,
+        content_type: file.contentType,
+        content_length: file.size,
+      }),
+    });
+    const form = new FormData();
+    const nativeForm = form as FormData & {
+      append(key: string, value: string | { uri: string; name: string; type: string }): void;
+    };
+    for (const [name, value] of Object.entries(upload.fields)) {
+      nativeForm.append(name, value);
+    }
+    nativeForm.append(upload.file_field, {
+      uri: file.uri,
+      name: file.name,
+      type: file.contentType,
+    });
+    const response = await fetch(upload.url, { method: upload.method, body: form });
+    if (!response.ok) {
+      throw new Error(`File upload failed (HTTP ${response.status}). Please try again.`);
+    }
+    return upload.key;
+  },
+};
+
 export const loanAgentApi = {
+  loanOfficers() {
+    return request<{ employees: { id: string; name: string }[] }>("/personal-loan-officers");
+  },
+
   listApplications(input: {
     page: number;
     limit: number;
@@ -205,10 +286,13 @@ export const loanAgentApi = {
 
   async uploadProof(
     id: string,
-    image: { uri: string; name: string; contentType: string; fileSize: number },
+    image: { uri: string; name: string; contentType: string },
   ) {
     const form = new FormData();
-    form.append("file", {
+    const nativeForm = form as FormData & {
+      append(key: string, value: string | { uri: string; name: string; type: string }): void;
+    };
+    nativeForm.append("file", {
       uri: image.uri,
       name: image.name,
       type: image.contentType,
@@ -218,4 +302,25 @@ export const loanAgentApi = {
       form,
     );
   },
+
+  saveApplication(
+    application: NewPersonalLoanApplication,
+    status: "Draft" | "Pending Verification",
+    existingId?: string,
+  ) {
+    return request<{ application: PersonalLoanApplication }>(
+      existingId
+        ? `/personal-loan-applications/${encodeURIComponent(existingId)}`
+        : "/personal-loan-applications",
+      {
+        method: existingId ? "PATCH" : "POST",
+        body: JSON.stringify({ application, status }),
+      },
+    );
+  },
+
+  createApplication(application: NewPersonalLoanApplication) {
+    return this.saveApplication(application, "Pending Verification");
+  },
+
 };

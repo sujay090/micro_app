@@ -3,10 +3,32 @@
     "version": ">= 16.0.0"
   },
   "build": {
+    "development": {
+      "distribution": "internal",
+      "environment": "preview",
+      "env": {
+        "APP_VARIANT": "development",
+        "EXPO_PUBLIC_API_BASE_URL": "https://3000-agri44zrumut4h6fs6j5taueuu.instabox.tech"
+      },
+      "android": {
+        "buildType": "apk"
+      }
+    },
     "preview": {
       "distribution": "internal",
       "environment": "preview",
       "env": {
+        "EXPO_PUBLIC_API_BASE_URL": "https://micro.ironcloude.co.in/api"
+      },
+      "android": {
+        "buildType": "apk"
+      }
+    },
+    "production": {
+      "distribution": "internal",
+      "environment": "production",
+      "env": {
+        "APP_VARIANT": "production",
         "EXPO_PUBLIC_API_BASE_URL": "https://micro.ironcloude.co.in/api"
       },
       "android": {

@@ -14,12 +14,22 @@ type AuthContextValue = {
   user: EmployeeUser | null;
   loading: boolean;
   initialError: string | null;
-  login: (identifier: string, password: string) => Promise<void>;
+  loginAgent: (mobile: string, password: string) => Promise<void>;
+  loginMember: (mobile: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   expireSession: () => void;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+
+const agentAppPermissions = [
+  "members.create",
+  "members.read",
+  "personal_loans.create",
+  "personal_loans.read",
+  "personal_loans.verify",
+  "personal_loans.approve",
+];
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<EmployeeUser | null>(null);
@@ -50,20 +60,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const login = useCallback(async (identifier: string, password: string) => {
-    const result = await authApi.login(identifier, password);
-    if (result.user.role !== "employee" && result.user.role !== "member") {
+  const loginAgent = useCallback(async (mobile: string, password: string) => {
+    const result = await authApi.agentLogin(mobile, password);
+    if (result.user.role !== "employee") {
       await authApi.logout();
-      throw new Error("This app supports employee and member accounts.");
+      throw new Error("This sign-in is for active agent accounts only.");
     }
-    if (
-      result.user.role === "employee" &&
-      !result.user.permissions.includes("personal_loans.read")
-    ) {
+    if (!agentAppPermissions.some((permission) => result.user.permissions.includes(permission))) {
       await authApi.logout();
-      throw new Error(
-        "Your employee account needs the personal_loans.read permission to view loan applications.",
-      );
+      throw new Error("Your agent account has no permissions for the mobile app.");
+    }
+    setInitialError(null);
+    setUser(result.user);
+  }, []);
+
+  const loginMember = useCallback(async (mobile: string, password: string) => {
+    const result = await authApi.login(mobile, password);
+    if (result.user.role !== "member") {
+      await authApi.logout();
+      throw new Error("This sign-in is for member accounts only.");
     }
     setInitialError(null);
     setUser(result.user);
@@ -76,8 +91,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const expireSession = useCallback(() => setUser(null), []);
 
   const value = useMemo(
-    () => ({ user, loading, initialError, login, logout, expireSession }),
-    [user, loading, initialError, login, logout, expireSession],
+    () => ({
+      user,
+      loading,
+      initialError,
+      loginAgent,
+      loginMember,
+      logout,
+      expireSession,
+    }),
+    [
+      user,
+      loading,
+      initialError,
+      loginAgent,
+      loginMember,
+      logout,
+      expireSession,
+    ],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
