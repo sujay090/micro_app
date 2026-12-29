@@ -1,27 +1,15 @@
 name: Android CI and updates
 
 on:
-  pull_request:
-    branches: [main]
   push:
     branches: [main]
-    paths-ignore:
-      - '**/*.md'
-  workflow_dispatch:
-    inputs:
-      release:
-        description: Android production release
-        type: choice
-        required: true
-        default: update
-        options: [update, apk]
 
 permissions:
   contents: read
 
 concurrency:
   group: android-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 jobs:
   android:
@@ -43,7 +31,7 @@ jobs:
       - run: npm run lint
 
       # Export once with the same public API endpoint as the signed APK.
-      - name: Bundle Android and resolve the native runtime
+      - name: Load production settings
         run: |
           node -e '
             const profile = require("./eas.json").build.production;
@@ -66,24 +54,18 @@ jobs:
           ' >> "$GITHUB_ENV"
 
       - name: Release from main
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-          RELEASE: ${{ inputs.release || 'update' }}
         run: |
           if [[ -z "$EXPO_TOKEN" ]]; then
             echo "::error::Add EXPO_TOKEN to the repository's Actions secrets."
             exit 1
           fi
-          if [[ "$RELEASE" == apk ]]; then
-            npx --yes eas-cli@latest build --platform android --profile production --non-interactive
-            exit 0
-          fi
           npx --yes eas-cli@latest build:list --platform android --build-profile production \
             --channel production --status finished --runtime-version "$ANDROID_RUNTIME" \
             --limit 1 --json --non-interactive > "$RUNNER_TEMP/builds.json"
           if ! node -e 'const b = require(process.env.RUNNER_TEMP + "/builds.json"); process.exit(b.length === 1 ? 0 : 1)'; then
-            echo "::error::No compatible production APK. Run this workflow on main with release=apk, then distribute that APK."
+            echo "::error::No compatible production APK. Build and distribute the production APK as described in ANDROID_RELEASES.md."
             exit 1
           fi
           npx --yes eas-cli@latest update --platform android --channel production \
