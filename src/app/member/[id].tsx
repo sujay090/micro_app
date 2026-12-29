@@ -83,12 +83,11 @@ export default function MemberDetailScreen() {
               <MemberRow label="Aadhaar" value={member.identity_proof_number_masked} />
               <MemberRow label="PAN" value={member.pan_masked} />
             </View>
-            <Text style={styles.section}>Registration &amp; KYC</Text>
+            <Text style={styles.section}>Registration details</Text>
             <View style={styles.card}>
               <MemberRow label="Branch" value={member.branch_name} />
               <MemberRow label="Registration date" value={member.registration_date} />
               <MemberRow label="Registration status" value={member.registration_status} />
-              <MemberRow label="KYC status" value={member.kyc_status} />
               <MemberRow label="Address" value={member.present_address} />
               <MemberRow label="Registered by" value={member.registered_by_employee_name} />
             </View>

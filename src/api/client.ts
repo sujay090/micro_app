@@ -43,7 +43,7 @@ function getApiErrorMessage(body: unknown, status: number): string {
   return `Request failed (${status})`;
 }
 
-async function request<T>(
+export async function request<T>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
@@ -126,8 +126,17 @@ function requestMultipart<T>(path: string, body: FormData): Promise<T> {
 }
 
 export const authApi = {
-  agentLogin(mobile: string, password: string) {
+  agentLogin(identifier: string, password: string) {
     return request<{ message: string; user: EmployeeUser }>("/auth/agent/login", {
+      method: "POST",
+      body: JSON.stringify(/^[+0-9() -]+$/.test(identifier)
+        ? { mobile: identifier, password }
+        : { identifier, password }),
+    });
+  },
+
+  memberLogin(mobile: string, password: string) {
+    return request<{ message: string; user: EmployeeUser }>("/auth/member/login", {
       method: "POST",
       body: JSON.stringify({ mobile, password }),
     });
@@ -220,11 +229,11 @@ export const agentMemberApi = {
       body: JSON.stringify(input),
     });
   },
-  async uploadFile(
-    file: { uri: string; name: string; contentType: string; size: number },
+  requestUpload(
+    file: { contentType: string; size: number },
     category: "image" | "document",
   ) {
-    const upload = await request<MemberFileUpload>("/members/files/upload", {
+    return request<MemberFileUpload>("/members/files/upload", {
       method: "POST",
       body: JSON.stringify({
         category,
@@ -232,6 +241,12 @@ export const agentMemberApi = {
         content_length: file.size,
       }),
     });
+  },
+  uploadFile(
+    file: { uri: string; name: string; contentType: string },
+    upload: MemberFileUpload,
+    onProgress: (fraction: number) => void,
+  ): Promise<string> {
     const form = new FormData();
     const nativeForm = form as FormData & {
       append(key: string, value: string | { uri: string; name: string; type: string }): void;
@@ -244,17 +259,29 @@ export const agentMemberApi = {
       name: file.name,
       type: file.contentType,
     });
-    const response = await fetch(upload.url, { method: upload.method, body: form });
-    if (!response.ok) {
-      throw new Error(`File upload failed (HTTP ${response.status}). Please try again.`);
-    }
-    return upload.key;
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open(upload.method, upload.url);
+      xhr.withCredentials = false;
+      xhr.timeout = 180_000;
+      xhr.upload.onprogress = ({ loaded, total }) => {
+        if (total > 0) onProgress(loaded / total);
+      };
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) resolve(upload.key);
+        else reject(new Error(`File upload failed (HTTP ${xhr.status}). Please try again.`));
+      };
+      xhr.onerror = () => reject(new Error("File upload failed. Check your connection and try again."));
+      xhr.ontimeout = () => reject(new Error("File upload timed out. Please try again."));
+      xhr.onabort = () => reject(new Error("File upload cancelled."));
+      xhr.send(form);
+    });
   },
 };
 
 export const loanAgentApi = {
   loanOfficers() {
-    return request<{ employees: { id: string; name: string }[] }>("/personal-loan-officers");
+    return request<{ employees: { id: string; name: string; employeeNumber?: string }[] }>("/personal-loan-officers");
   },
 
   listApplications(input: {

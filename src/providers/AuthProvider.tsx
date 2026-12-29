@@ -14,7 +14,7 @@ type AuthContextValue = {
   user: EmployeeUser | null;
   loading: boolean;
   initialError: string | null;
-  loginAgent: (mobile: string, password: string) => Promise<void>;
+  loginAgent: (identifier: string, password: string) => Promise<void>;
   loginMember: (mobile: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   expireSession: () => void;
@@ -60,8 +60,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const loginAgent = useCallback(async (mobile: string, password: string) => {
-    const result = await authApi.agentLogin(mobile, password);
+  const loginAgent = useCallback(async (identifier: string, password: string) => {
+    const result = await authApi.agentLogin(identifier, password);
     if (result.user.role !== "employee") {
       await authApi.logout();
       throw new Error("This sign-in is for active agent accounts only.");
@@ -75,7 +75,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const loginMember = useCallback(async (mobile: string, password: string) => {
-    const result = await authApi.login(mobile, password);
+    const result = await authApi.memberLogin(mobile, password);
     if (result.user.role !== "member") {
       await authApi.logout();
       throw new Error("This sign-in is for member accounts only.");

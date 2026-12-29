@@ -13,7 +13,7 @@ npx expo start --lan
 
 Members sign in with their registered mobile number and the password provided
 by their agent during registration. Agents sign in with their registered
-employee mobile number and password.
+employee ID (for example `EMP-000001`), work email, or registered mobile number and password.
 
 ## Android development and production APKs
 

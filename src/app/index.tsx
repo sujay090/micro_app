@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { router, useFocusEffect } from "expo-router";
-import { Check, ChevronRight, FileSearch, ListFilter, X } from "lucide-react-native";
+import { Check, ChevronRight, CirclePlay, FileSearch, ListFilter, X } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ActionButton } from "../components/ActionButton";
 import { ApiError, loanAgentApi } from "../api/client";
@@ -77,6 +77,20 @@ function ApplicationCard({ item }: { item: AgentApplicationSummary }) {
         <StatusBadge status={item.status} />
       </View>
       <Text style={styles.meta}>{item.id} · {formatDate(item.applicationDate)}</Text>
+    </Pressable>
+  );
+}
+
+function LoanGuideLink() {
+  return (
+    <Pressable accessibilityRole="button" onPress={() => router.push("/loan-guide")}
+      style={({ pressed }) => [styles.guide, pressed && styles.pressed]}>
+      <CirclePlay size={26} color={colors.primary} />
+      <View style={styles.copy}>
+        <Text style={styles.name}>Personal loan tutorial</Text>
+        <Text style={styles.meta}>Application to first EMI · Hindi · 2:20</Text>
+      </View>
+      <ChevronRight size={18} color={colors.primary} />
     </Pressable>
   );
 }
@@ -161,6 +175,7 @@ function LoanListScreen() {
             <Overview label={filtered ? "Matching applications" : "Total applications"}
               value={pagination && (!loading || refreshing) ? String(pagination.total) : "—"} caption={date} />
             {user && <AgentQuickActions user={user} />}
+            <LoanGuideLink />
             <View style={styles.heading}>
               <Text style={styles.title}>Applications</Text>
               <StatusFilter status={status} onChange={setStatus} />
@@ -203,6 +218,7 @@ function AgentWorkspace() {
           value={new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short" }).format(today)}
           caption={new Intl.DateTimeFormat("en-IN", { weekday: "long" }).format(today)} />
         {user ? <AgentQuickActions user={user} /> : null}
+        <LoanGuideLink />
       </ScrollView>
     </SafeAreaView>
   );
@@ -228,6 +244,7 @@ const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.page },
   centered: { flex: 1, alignItems: "center", justifyContent: "center" },
   loading: { marginVertical: 26 },
+  guide: { ...panel, flexDirection: "row", gap: 12, alignItems: "center", marginTop: 16, paddingVertical: 13 },
   heading: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", marginTop: 18, marginBottom: 10, gap: 6 },
   title: { color: colors.ink, fontSize: 19, fontWeight: "800", letterSpacing: -0.4 },
   filter: { flexDirection: "row", alignItems: "center", minHeight: 44, paddingHorizontal: 6, gap: 6, borderRadius: 14 },

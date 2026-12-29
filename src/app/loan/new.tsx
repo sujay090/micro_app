@@ -140,7 +140,7 @@ function getMemberDocuments(member: MemberRecord): MemberDocument[] {
       ? [{ label: "ID proof", key: member.id_proof_reference, image: false }]
       : []),
     ...(member.kyc_document_references ?? []).map((key, index) => ({
-      label: `KYC document ${index + 1}`,
+      label: `Member document ${index + 1}`,
       key,
       image: false,
     })),
@@ -311,7 +311,7 @@ export default function NewLoanApplicationScreen() {
   const [loadingMember, setLoadingMember] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [memberError, setMemberError] = useState<string | null>(null);
-  const [loanOfficers, setLoanOfficers] = useState<{ id: string; name: string }[]>([]);
+  const [loanOfficers, setLoanOfficers] = useState<{ id: string; name: string; employeeNumber?: string }[]>([]);
   const [loanOfficersError, setLoanOfficersError] = useState<string | null>(null);
   const [memberPhoto, setMemberPhoto] = useState<{
     memberId: string;
@@ -563,6 +563,8 @@ export default function NewLoanApplicationScreen() {
     return nextErrors.length === 0;
   };
 
+  const selectedOfficer = loanOfficers.find(officer => officer.id === form.loanOfficer);
+
   const buildApplication = (): NewPersonalLoanApplication => {
     if (!member) throw new Error("Select a member before saving the application.");
     return {
@@ -575,10 +577,10 @@ export default function NewLoanApplicationScreen() {
       requestedAmount: amount,
       purpose: form.purpose.trim(),
       applicationDate: form.applicationDate,
-      assignedEmployee: form.loanOfficer || "Admin",
+      assignedEmployee: selectedOfficer?.name ?? "Admin",
+      assignedEmployeeId: selectedOfficer?.id,
       member: {
         registrationDate: member.registration_date ?? "",
-        kycStatus: member.kyc_status ?? member.status,
         address: memberAddress,
       },
       loan: {
@@ -671,7 +673,7 @@ export default function NewLoanApplicationScreen() {
 
   const officerOptions: Choice[] = [
     { label: "Admin (default)", value: "Admin" },
-    ...loanOfficers.map((officer) => ({ label: officer.name, value: officer.name })),
+    ...loanOfficers.map((officer) => ({ label: officer.employeeNumber ? `${officer.name} · ${officer.employeeNumber}` : officer.name, value: officer.id })),
   ];
   const frequencyOptions = frequencies.map((value) => ({
     label: value === "Custom" ? "Custom interval (days)" : value,
@@ -684,7 +686,7 @@ export default function NewLoanApplicationScreen() {
     ["Mobile number", member?.mobile_number ?? ""],
     ["Branch", member?.branch_name ?? ""],
     ["Registration date", member?.registration_date ?? ""],
-    ["Member status", member?.kyc_status ?? member?.status ?? ""],
+    ["Member status", member?.registration_status ?? member?.status ?? ""],
     ["Member address", memberAddress],
     ["Product", form.product],
     ["Loan purpose", form.purpose],
@@ -704,7 +706,7 @@ export default function NewLoanApplicationScreen() {
     ["Net disbursement", formatCurrency(estimate.netDisbursement)],
     ["Penalty per overdue period", formatCurrency(penaltyAmount)],
     ["Application date", form.applicationDate],
-    ["Assigned loan officer", form.loanOfficer || "Admin"],
+    ["Assigned loan officer", officerOptions.find(option => option.value === form.loanOfficer)?.label ?? "Admin"],
     ["First repayment date", firstRepaymentDate],
     ["Grace period", `${gracePeriodDays} days`],
     ["Non-working day adjustment", form.nonWorkingDayAdjustment],
@@ -837,7 +839,7 @@ export default function NewLoanApplicationScreen() {
                     : <Text style={styles.avatarText}>{member.first_name.slice(0, 1)}{member.last_name.slice(0, 1)}</Text>}
                 </View>
                 <View style={styles.profileInfo}>
-                  <Text style={styles.profileEyebrow}>SELECTED MEMBER · {member.kyc_status ?? member.status}</Text>
+                  <Text style={styles.profileEyebrow}>SELECTED MEMBER · {member.registration_status ?? member.status}</Text>
                   <Text style={styles.profileName}>{memberName}</Text>
                   <SummaryRow label="Member ID" value={member.member_number} />
                   <SummaryRow label="Phone" value={member.mobile_number} />

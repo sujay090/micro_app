@@ -1,9 +1,11 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Keyboard,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -13,6 +15,19 @@ import {
   type TextInputProps,
 } from "react-native";
 import { router } from "expo-router";
+import { DateTimePickerAndroid } from "@react-native-community/datetimepicker";
+import { CalendarDays } from "lucide-react-native";
+import {
+  createInitialForm,
+  localDate,
+  registrationErrorField,
+  validateRegistration,
+  type FieldErrors,
+  type FieldKey,
+  type FileField,
+  type RegistrationForm,
+} from "../../memberRegistration";
+import { MemberUploadError, uploadMemberFiles, type SelectedFile, type UploadProgress } from "../../memberUploads";
 import * as DocumentPicker from "expo-document-picker";
 import * as ImagePicker from "expo-image-picker";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -26,39 +41,6 @@ import { ActionButton } from "../../components/ActionButton";
 import { useAuth } from "../../providers/AuthProvider";
 import { PageHeader } from "../../components/Workspace";
 import { colors, pageContent, panel } from "../../theme";
-
-type RegistrationForm = {
-  firstName: string;
-  lastName: string;
-  guardianName: string;
-  dateOfBirth: string;
-  gender: string;
-  maritalStatus: string;
-  mobileNumber: string;
-  alternateMobile: string;
-  email: string;
-  initialPassword: string;
-  confirmPassword: string;
-  registrationDate: string;
-  registrationBranch: string;
-  registeredByEmployeeId: string;
-  presentAddress: string;
-  aadhaarNumber: string;
-  panNumber: string;
-};
-
-type SelectedFile = {
-  uri: string;
-  name: string;
-  mimeType?: string | null;
-  size?: number;
-};
-
-type FileField =
-  | "photograph"
-  | "idProof"
-  | "panCard"
-  | "aadhaarCard";
 
 type Choice = { label: string; value: string };
 
@@ -77,46 +59,6 @@ const maritalOptions: Choice[] = [
   { label: "Divorced", value: "divorced" },
   { label: "Separated", value: "separated" },
 ];
-
-function localDate(): string {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-}
-
-function createInitialForm(employeeId: string, branchId = ""): RegistrationForm {
-  return {
-    firstName: "",
-    lastName: "",
-    guardianName: "",
-    dateOfBirth: "",
-    gender: "",
-    maritalStatus: "",
-    mobileNumber: "",
-    alternateMobile: "",
-    email: "",
-    initialPassword: "",
-    confirmPassword: "",
-    registrationDate: localDate(),
-    registrationBranch: branchId,
-    registeredByEmployeeId: employeeId,
-    presentAddress: "",
-    aadhaarNumber: "",
-    panNumber: "",
-  };
-}
-
-function isValidDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const [year, month, day] = value.split("-").map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return date.getUTCFullYear() === year &&
-    date.getUTCMonth() === month - 1 &&
-    date.getUTCDate() === day;
-}
-
-function isFutureDate(value: string): boolean {
-  return value > new Date().toISOString().slice(0, 10);
-}
 
 function optionalValue(value: string): string | null {
   return value.trim() || null;
@@ -147,7 +89,19 @@ function Section({
   );
 }
 
+type Control = React.ComponentRef<typeof TextInput> | React.ComponentRef<typeof View>;
+type FieldFeedback = {
+  error?: string;
+  controlRef?: (control: Control | null) => void;
+};
+
+function FieldError({ message }: { message?: string }) {
+  return message ? <Text style={styles.fieldError} accessibilityLiveRegion="polite">{message}</Text> : null;
+}
+
 function Field({
+  error,
+  controlRef,
   label,
   value,
   onChangeText,
@@ -159,7 +113,7 @@ function Field({
   maxLength,
   editable = true,
   autoCapitalize,
-}: {
+}: FieldFeedback & {
   label: string;
   value: string;
   onChangeText: (value: string) => void;
@@ -180,13 +134,16 @@ function Field({
       <Text style={styles.label}>{label}</Text>
       <View style={showPasswordToggle ? styles.passwordInputWrap : undefined}>
         <TextInput
+          ref={controlRef}
           accessibilityLabel={label}
+          accessibilityHint={error}
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
           style={[
             styles.input, focused && styles.focused,
             showPasswordToggle && styles.passwordInput,
             multiline && styles.multiline,
+            !!error && styles.invalid,
           ]}
           value={value}
           onChangeText={onChangeText}
@@ -212,18 +169,21 @@ function Field({
           </Pressable>
         ) : null}
       </View>
+      <FieldError message={error} />
     </View>
   );
 }
 
 function ChoiceField({
+  error,
+  controlRef,
   label,
   value,
   options,
   placeholder,
   onChange,
   disabled = false,
-}: {
+}: FieldFeedback & {
   label: string;
   value: string;
   options: Choice[];
@@ -239,17 +199,20 @@ function ChoiceField({
       <View style={styles.fieldWrap}>
         <Text style={styles.label}>{label}</Text>
         <Pressable
+          ref={controlRef}
+          accessibilityHint={error}
           accessibilityRole="button"
           accessibilityLabel={`${label}: ${selectedLabel ?? placeholder}`}
           disabled={disabled}
           onPress={() => setVisible(true)}
-          style={[styles.input, styles.choiceButton, disabled && styles.disabled]}
+          style={[styles.input, styles.choiceButton, disabled && styles.disabled, !!error && styles.invalid]}
         >
           <Text style={[styles.choiceText, !selectedLabel && styles.placeholder]}>
             {selectedLabel ?? placeholder}
           </Text>
           <Text style={styles.choiceChevron}>⌄</Text>
         </Pressable>
+        <FieldError message={error} />
       </View>
       <Modal
         visible={visible}
@@ -300,7 +263,11 @@ export default function RegisterMemberScreen() {
   const [branchesLoading, setBranchesLoading] = useState(canReadBranches);
   const [agentsLoading, setAgentsLoading] = useState(true);
   const [files, setFiles] = useState<Partial<Record<FileField, SelectedFile>>>({});
+  const [progress, setProgress] = useState<UploadProgress | null>(null);
   const [busy, setBusy] = useState(false);
+  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const controls = useRef<Partial<Record<FieldKey, Control | null>>>({});
+  const [errors, setErrors] = useState<FieldErrors>({});
   const [error, setError] = useState<string | null>(null);
   const [createdMemberNumber, setCreatedMemberNumber] = useState<string | null>(null);
 
@@ -351,11 +318,72 @@ export default function RegisterMemberScreen() {
     };
   }, [canReadBranches, currentUserId]);
 
-  const update = <K extends keyof RegistrationForm>(key: K, value: string) => {
+  const registerControl = useCallback((key: FieldKey, control: Control | null) => {
+    controls.current[key] = control;
+  }, []);
+
+  const feedback = (key: FieldKey): FieldFeedback => ({
+    error: errors[key],
+    controlRef: (control) => registerControl(key, control),
+  });
+
+  const focusField = (key: FieldKey) => {
+    // Measure after inline error labels have been laid out.
+    requestAnimationFrame(() => {
+      const control = controls.current[key];
+      const content = scroll.current?.getInnerViewRef();
+      if (!control || !content) return;
+      if (!("isFocused" in control)) Keyboard.dismiss();
+      control.focus();
+      control.measureLayout(content, (_, y) => {
+        scroll.current?.scrollTo({ y: Math.max(0, y - 54), animated: true });
+      });
+    });
+  };
+
+  const showFieldError = (key: FieldKey, message: string) => {
+    setErrors((current) => ({ ...current, [key]: message }));
+    focusField(key);
+  };
+
+  const clearFieldError = (key: FieldKey) => {
+    setErrors((current) => {
+      if (!current[key]) return current;
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const update = (key: keyof RegistrationForm, value: string) => {
+    clearFieldError(key);
+    if (key === "initialPassword" && value && value === form.confirmPassword) {
+      clearFieldError("confirmPassword");
+    }
     setForm((current) => ({ ...current, [key]: value }));
   };
 
+  const textField = (key: keyof RegistrationForm) => ({
+    ...feedback(key),
+    value: form[key],
+    onChangeText: (value: string) => update(key, value),
+  });
+
+  const openBirthCalendar = () => {
+    Keyboard.dismiss();
+    const today = new Date();
+    DateTimePickerAndroid.open({
+      mode: "date",
+      display: "calendar",
+      value: form.dateOfBirth ? new Date(form.dateOfBirth + "T00:00:00") : today,
+      maximumDate: today,
+      onValueChange: (_, date) => update("dateOfBirth", localDate(date)),
+      onError: () => showFieldError("dateOfBirth", "Could not open the calendar. Please try again."),
+    });
+  };
+
   const setFile = (field: FileField, file: SelectedFile) => {
+    clearFieldError(field);
     setFiles((current) => ({ ...current, [field]: file }));
   };
 
@@ -365,13 +393,13 @@ export default function RegisterMemberScreen() {
       if (useCamera) {
         const permission = await ImagePicker.requestCameraPermissionsAsync();
         if (!permission.granted) {
-          setError("Camera access is needed to take the member photograph.");
+          showFieldError("photograph", "Camera access is needed to take the member photograph.");
           return;
         }
       } else {
         const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
         if (!permission.granted) {
-          setError("Photo library access is needed to select the member photograph.");
+          showFieldError("photograph", "Photo library access is needed to select the member photograph.");
           return;
         }
       }
@@ -384,7 +412,7 @@ export default function RegisterMemberScreen() {
       const mimeType = asset.mimeType?.toLowerCase() ??
         (ext === "png" ? "image/png" : ext === "webp" ? "image/webp" : ext === "jpg" || ext === "jpeg" ? "image/jpeg" : "");
       if (!["image/jpeg", "image/png", "image/webp"].includes(mimeType)) {
-        setError("Choose a JPEG, PNG, or WebP photograph.");
+        showFieldError("photograph", "Choose a JPEG, PNG, or WebP photograph.");
         return;
       }
       setFile("photograph", {
@@ -394,7 +422,7 @@ export default function RegisterMemberScreen() {
         size: asset.fileSize,
       });
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not open the photo picker.");
+      showFieldError("photograph", reason instanceof Error ? reason.message : "Could not open the photo picker.");
     }
   };
 
@@ -420,7 +448,7 @@ export default function RegisterMemberScreen() {
       const mimeType = asset.mimeType?.toLowerCase() ??
         (ext === "pdf" ? "application/pdf" : ext === "png" ? "image/png" : ext === "jpg" || ext === "jpeg" ? "image/jpeg" : "");
       if (!["application/pdf", "image/jpeg", "image/png"].includes(mimeType)) {
-        setError("Choose a PDF, JPEG, or PNG document.");
+        showFieldError(field, "Choose a PDF, JPEG, or PNG document.");
         return;
       }
       setFile(field, {
@@ -430,7 +458,7 @@ export default function RegisterMemberScreen() {
         size: asset.size,
       });
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not open the document picker.");
+      showFieldError(field, reason instanceof Error ? reason.message : "Could not open the document picker.");
     }
   };
 
@@ -442,15 +470,17 @@ export default function RegisterMemberScreen() {
 
   const fileButton = (field: FileField, label: string) => (
     <Pressable
+      ref={(node) => registerControl(field, node)}
       accessibilityRole="button"
-      disabled={!canUploadFiles}
+      disabled={!canUploadFiles || busy}
       onPress={() => promptForFile(field)}
-      style={[styles.fileButton, !canUploadFiles && styles.disabled]}
+      style={[styles.fileButton, !canUploadFiles && styles.disabled, !!errors[field] && styles.invalid]}
     >
       <Text style={styles.fileTitle}>{label}</Text>
       <Text style={styles.fileName}>
         {files[field]?.name ?? (canUploadFiles ? "Tap to select (PDF/JPG/PNG)" : "Upload permission required")}
       </Text>
+      <FieldError message={errors[field]} />
     </Pressable>
   );
 
@@ -459,54 +489,18 @@ export default function RegisterMemberScreen() {
     setForm(createInitialForm(user?.id ?? "", defaultBranch?.id ?? ""));
     setFiles({});
     setCreatedMemberNumber(null);
+    setErrors({});
     setError(null);
   };
 
   const submit = async () => {
-    if (!form.firstName.trim() || !form.lastName.trim() ||
-      !form.guardianName.trim() || !form.mobileNumber.trim() || !form.email.trim()) {
-      setError("Complete all required personal information fields.");
-      return;
-    }
-    if (form.initialPassword.length < 4 || form.initialPassword.length > 8) {
-      setError("The member password must be between 4 and 8 characters.");
-      return;
-    }
-    if (form.initialPassword !== form.confirmPassword) {
-      setError("The member passwords do not match.");
-      return;
-    }
-    if (!isValidDate(form.dateOfBirth)) {
-      setError("Enter a valid date of birth in YYYY-MM-DD format.");
-      return;
-    }
-    if (isFutureDate(form.dateOfBirth)) {
-      setError("Birth dates cannot be in the future.");
-      return;
-    }
-    if (form.aadhaarNumber && !/^\d{12}$/.test(form.aadhaarNumber)) {
-      setError("Aadhaar number must contain exactly 12 digits.");
-      return;
-    }
-    if (!genderOptions.some((option) => option.value === form.gender)) {
-      setError("Select the member's gender.");
-      return;
-    }
-    if (form.mobileNumber.replace(/\D/g, "").length < 7 ||
-      (form.alternateMobile && form.alternateMobile.replace(/\D/g, "").length < 7)) {
-      setError("Enter valid mobile numbers (at least 7 digits).");
-      return;
-    }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
-      setError("Enter a valid email address.");
-      return;
-    }
-    if (agents.length > 0 && !agents.some((agent) => agent.id === form.registeredByEmployeeId)) {
-      setError("Select an active registration employee.");
-      return;
-    }
-    if (form.registrationDate && !isValidDate(form.registrationDate)) {
-      setError("Enter a valid registration date in YYYY-MM-DD format.");
+    if (busy) return;
+    const problems = validateRegistration(form, agents);
+    setErrors(problems);
+    setError(null);
+    const first = Object.keys(problems)[0] as FieldKey | undefined;
+    if (first) {
+      focusField(first);
       return;
     }
     if (Object.keys(files).length > 0 && !canUploadFiles) {
@@ -515,23 +509,8 @@ export default function RegisterMemberScreen() {
     }
 
     setBusy(true);
-    setError(null);
     try {
-      const uploaded: Partial<Record<FileField, string>> = {};
-      for (const field of Object.keys(files) as FileField[]) {
-        const file = files[field];
-        if (!file) continue;
-        if (!file.mimeType || !Number.isSafeInteger(file.size) || !file.size || file.size < 1) {
-          throw new Error(`Could not read the file details for ${file.name}. Select it again.`);
-        }
-        const category = field === "photograph" ? "image" : "document";
-        uploaded[field] = await agentMemberApi.uploadFile({
-          uri: file.uri,
-          name: file.name,
-          contentType: file.mimeType,
-          size: file.size,
-        }, category);
-      }
+      const uploaded = await uploadMemberFiles(files, setProgress);
 
       const aadhaar = form.aadhaarNumber.trim();
       const pan = form.panNumber.trim();
@@ -546,9 +525,6 @@ export default function RegisterMemberScreen() {
         alternate_mobile_number: optionalValue(form.alternateMobile),
         email: form.email.trim().toLowerCase(),
         initial_password: form.initialPassword,
-        registration_date: form.registrationDate || localDate(),
-        registration_status: "draft",
-        member_status: "draft",
         registered_by_employee_id: form.registeredByEmployeeId || null,
         present_address: optionalValue(form.presentAddress),
         ...(form.registrationBranch ? { branch_id: form.registrationBranch } : {}),
@@ -569,8 +545,12 @@ export default function RegisterMemberScreen() {
         setCreatedMemberNumber(member.member_number);
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Could not register this member.");
+      const message = reason instanceof Error ? reason.message : "Could not register this member.";
+      const field = reason instanceof MemberUploadError ? reason.field : registrationErrorField(message);
+      if (field && controls.current[field]) showFieldError(field, message);
+      else setError(message);
     } finally {
+      setProgress(null);
       setBusy(false);
     }
   };
@@ -599,21 +579,16 @@ export default function RegisterMemberScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView ref={scroll} removeClippedSubviews={false} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <PageHeader title="Register member" />
         <Section number="00" title="Registration details">
           <Field label="Member ID" value="Assigned after saving" onChangeText={() => {}} editable={false} />
-          <Field
-            label="Registration date"
-            value={form.registrationDate}
-            onChangeText={(value) => update("registrationDate", value)}
-            placeholder="YYYY-MM-DD"
-          />
           {branchesLoading ? (
             <ActivityIndicator color={colors.primary} style={styles.loading} />
           ) : branchChoices.length ? (
             <ChoiceField
               label="Branch"
+              {...feedback("registrationBranch")}
               value={form.registrationBranch}
               options={branchChoices}
               placeholder="Select branch"
@@ -630,6 +605,7 @@ export default function RegisterMemberScreen() {
           ) : agentChoices.length ? (
             <ChoiceField
               label="Employee / Agent *"
+              {...feedback("registeredByEmployeeId")}
               value={form.registeredByEmployeeId}
               options={agentChoices}
               placeholder="Select employee"
@@ -644,18 +620,33 @@ export default function RegisterMemberScreen() {
         </Section>
 
         <Section number="01" title="Personal information">
-          <Field label="First name *" value={form.firstName} onChangeText={(value) => update("firstName", value)} />
-          <Field label="Last name *" value={form.lastName} onChangeText={(value) => update("lastName", value)} />
-          <Field label="Father / husband name *" value={form.guardianName} onChangeText={(value) => update("guardianName", value)} />
-          <Field
-            label="Date of birth *"
-            value={form.dateOfBirth}
-            onChangeText={(value) => update("dateOfBirth", value)}
-            placeholder="YYYY-MM-DD"
-            keyboardType="numbers-and-punctuation"
-          />
+          <Field label="First name *" {...textField("firstName")} />
+          <Field label="Last name *" {...textField("lastName")} />
+          <Field label="Father / husband name *" {...textField("guardianName")} />
+          {Platform.OS === "android" ? (
+            <View style={styles.fieldWrap}>
+              <Text style={styles.label}>Date of birth *</Text>
+              <Pressable
+                ref={(node) => registerControl("dateOfBirth", node)}
+                accessibilityRole="button"
+                accessibilityLabel={`Date of birth: ${form.dateOfBirth || "Select date"}`}
+                accessibilityHint={errors.dateOfBirth || "Opens the calendar"}
+                onPress={openBirthCalendar}
+                style={[styles.input, styles.choiceButton, !!errors.dateOfBirth && styles.invalid]}
+              >
+                <Text style={[styles.choiceText, !form.dateOfBirth && styles.placeholder]}>
+                  {form.dateOfBirth ? form.dateOfBirth.split("-").reverse().join("/") : "Select date of birth"}
+                </Text>
+                <CalendarDays size={20} color={errors.dateOfBirth ? colors.danger : colors.primary} />
+              </Pressable>
+              <FieldError message={errors.dateOfBirth} />
+            </View>
+          ) : (
+            <Field label="Date of birth *" {...textField("dateOfBirth")} placeholder="YYYY-MM-DD" keyboardType="numbers-and-punctuation" />
+          )}
           <ChoiceField
             label="Gender *"
+            {...feedback("gender")}
             value={form.gender}
             options={genderOptions}
             placeholder="Select gender"
@@ -663,32 +654,33 @@ export default function RegisterMemberScreen() {
           />
           <ChoiceField
             label="Marital status"
+            {...feedback("maritalStatus")}
             value={form.maritalStatus}
             options={maritalOptions}
             placeholder="Select marital status"
             onChange={(value) => update("maritalStatus", value)}
           />
-          <Field label="Mobile number *" value={form.mobileNumber} onChangeText={(value) => update("mobileNumber", value)} keyboardType="phone-pad" />
-          <Field label="Alternate mobile number" value={form.alternateMobile} onChangeText={(value) => update("alternateMobile", value)} keyboardType="phone-pad" />
-          <Field label="Email address *" value={form.email} onChangeText={(value) => update("email", value)} keyboardType="email-address" autoCapitalize="none" />
-          <Field label="Address" value={form.presentAddress} onChangeText={(value) => update("presentAddress", value)} multiline />
+          <Field label="Mobile number *" {...textField("mobileNumber")} keyboardType="phone-pad" />
+          <Field label="Alternate mobile number" {...textField("alternateMobile")} keyboardType="phone-pad" />
+          <Field label="Email address *" {...textField("email")} keyboardType="email-address" autoCapitalize="none" />
+          <Field label="Address" {...textField("presentAddress")} multiline />
         </Section>
 
         <Section
           number="02"
-          title="KYC & identity verification"
-          description="Add Aadhaar and PAN details with their documents, a passport photo, and one ID proof."
+          title="Member documents"
+          description="Aadhaar, PAN, a photo and supporting files are optional."
         >
           <Field
             label="Aadhaar number"
-            value={form.aadhaarNumber}
+            {...textField("aadhaarNumber")}
             onChangeText={(value) => update("aadhaarNumber", value.replace(/\D/g, "").slice(0, 12))}
             keyboardType="number-pad"
             maxLength={12}
           />
           <Field
             label="PAN number"
-            value={form.panNumber}
+            {...textField("panNumber")}
             onChangeText={(value) => update("panNumber", value.toUpperCase())}
             autoCapitalize="characters"
           />
@@ -708,8 +700,7 @@ export default function RegisterMemberScreen() {
         >
           <Field
             label="Initial password *"
-            value={form.initialPassword}
-            onChangeText={(value) => update("initialPassword", value)}
+            {...textField("initialPassword")}
             placeholder="4 to 8 characters"
             secureTextEntry
             showPasswordToggle
@@ -718,8 +709,7 @@ export default function RegisterMemberScreen() {
           />
           <Field
             label="Confirm password *"
-            value={form.confirmPassword}
-            onChangeText={(value) => update("confirmPassword", value)}
+            {...textField("confirmPassword")}
             placeholder="Re-enter initial password"
             secureTextEntry
             showPasswordToggle
@@ -734,20 +724,26 @@ export default function RegisterMemberScreen() {
             Member {createdMemberNumber} registered. Your account does not have permission to view member profiles.
           </Text>
         ) : null}
+        {progress !== null && (
+          <View style={styles.uploadPanel} accessibilityLiveRegion="polite">
+            <Text style={styles.uploadLabel}>
+              {progress === "preparing" ? "Preparing files…" : progress === 100
+                ? "100% uploaded · Saving member…" : `Uploading files… ${progress}%`}
+            </Text>
+            {typeof progress === "number" && (
+              <View style={styles.uploadTrack} accessibilityRole="progressbar" accessibilityLabel="File upload"
+                accessibilityValue={{ min: 0, max: 100, now: progress }}>
+                <View style={[styles.uploadFill, { width: `${progress}%` }]} />
+              </View>
+            )}
+          </View>
+        )}
         <View style={styles.actions}>
           <ActionButton
             label={createdMemberNumber ? "Register another member" : "Reset form"}
             variant="secondary"
             disabled={busy}
-            onPress={() => {
-              if (createdMemberNumber) resetForm();
-              else {
-                const defaultBranch = branches.find((branch) => branch.is_active && branch.is_default);
-                setForm(createInitialForm(user.id, defaultBranch?.id ?? ""));
-                setFiles({});
-                setError(null);
-              }
-            }}
+            onPress={resetForm}
           />
           {!createdMemberNumber ? (
             <ActionButton label="Save member" busy={busy} onPress={() => void submit()} />
@@ -760,6 +756,10 @@ export default function RegisterMemberScreen() {
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: colors.page },
+  uploadPanel: { gap: 8, paddingHorizontal: 4 },
+  uploadLabel: { color: colors.primaryDark, fontSize: 14, fontWeight: "600", fontVariant: ["tabular-nums"] },
+  uploadTrack: { height: 7, borderRadius: 4, backgroundColor: colors.border, overflow: "hidden" },
+  uploadFill: { height: "100%", backgroundColor: colors.primary, borderRadius: 4 },
   content: pageContent,
   title: { color: colors.ink, fontSize: 26, fontWeight: "800", marginTop: 7 },
   subtitle: { color: colors.muted, fontSize: 13, lineHeight: 19, marginTop: 5 },
@@ -772,6 +772,8 @@ const styles = StyleSheet.create({
   sectionFields: { gap: 6 },
   fieldWrap: { marginTop: 7 },
   label: { color: colors.ink, fontSize: 13, fontWeight: "700", marginBottom: 7 },
+  invalid: { borderColor: colors.danger, borderWidth: 1.5, backgroundColor: colors.dangerBg },
+  fieldError: { color: colors.danger, fontSize: 13, lineHeight: 18, marginTop: 5 },
   focused: { borderColor: colors.primary, backgroundColor: colors.surface },
   input: { minHeight: 50, backgroundColor: colors.page, borderColor: colors.border, borderWidth: 1, borderRadius: 13, paddingHorizontal: 12, color: colors.ink, fontSize: 15 },
   passwordInputWrap: { position: "relative", justifyContent: "center" },

@@ -27,7 +27,6 @@ export type MemberRecord = MemberSummary & {
   alternate_mobile_number?: string | null;
   email?: string | null;
   present_address?: string | null;
-  kyc_status?: string;
   registration_status?: string;
   photograph_reference?: string | null;
   id_proof_reference?: string | null;
@@ -72,9 +71,6 @@ export type MemberRegistrationPayload = {
   email: string;
   initial_password: string;
   photograph_reference?: string | null;
-  registration_date?: string;
-  registration_status?: string;
-  member_status?: string;
   registered_by_employee_id?: string | null;
   branch_id?: string;
   present_address?: string | null;
@@ -196,7 +192,6 @@ export type PersonalLoanApplication = AgentApplicationSummary & {
   };
   member: {
     registrationDate: string;
-    kycStatus: string;
     address: string;
   };
   repayment: {
@@ -236,7 +231,8 @@ export type NewPersonalLoanApplication = {
   purpose: string;
   applicationDate: string;
   assignedEmployee: string;
-  member: { registrationDate: string; kycStatus: string; address: string };
+  assignedEmployeeId?: string;
+  member: { registrationDate: string; address: string };
   loan: {
     product: string;
     duration: number;
@@ -298,7 +294,6 @@ export type OwnProfile = {
   alternate_mobile_number?: string | null;
   registration_status?: string | null;
   registered_by?: string | null;
-  kyc_status?: string | null;
   father_or_husband_name?: string | null;
   marital_status?: string | null;
   occupation?: string | null;

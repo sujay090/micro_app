@@ -131,7 +131,6 @@ export default function ProfileScreen() {
               [member ? "Registered on" : "Joined on", profile.start_date && formatDate(profile.start_date)],
               ["Registration status", words(profile.registration_status)],
               ["Registered by", profile.registered_by],
-              ["KYC status", words(profile.kyc_status)],
               ["Designation", profile.designation],
               ["Department", profile.department],
               ["Employment type", words(profile.employment_type)],

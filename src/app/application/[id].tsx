@@ -256,7 +256,6 @@ export default function ApplicationDetailScreen() {
         <Section title="Member details" icon={UserRound}>
           <DetailRow label="Mobile number" value={application.mobileNumber} />
           <DetailRow label="Address" value={application.member?.address} />
-          <DetailRow label="KYC status" value={application.member?.kycStatus} />
         </Section>
 
         <Section title="Loan details" icon={WalletCards}>

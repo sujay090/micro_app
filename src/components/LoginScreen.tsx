@@ -19,7 +19,7 @@ type Account = keyof typeof accounts;
 export function LoginScreen() {
   const { initialError, loginAgent, loginMember } = useAuth();
   const [mode, setMode] = useState<Account | null>(null);
-  const [mobile, setMobile] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -40,7 +40,7 @@ export function LoginScreen() {
 
   const reset = useCallback(() => {
     setMode(null);
-    setMobile("");
+    setIdentifier("");
     setPassword("");
     setShowPassword(false);
     setError(null);
@@ -58,15 +58,16 @@ export function LoginScreen() {
 
   const signIn = async () => {
     if (busy || !mode) return;
-    if (mobile.replace(/\D/g, "").length < 8 || !password) {
-      setError("Enter your registered mobile number and password.");
+    if (!identifier.trim() || !password || (mode === "member" && identifier.replace(/\D/g, "").length < 8)) {
+      setError(mode === "agent" ? "Enter your employee ID, work email or mobile number and password."
+        : "Enter your registered mobile number and password.");
       return;
     }
     setBusy(true);
     setError(null);
     try {
       const login = mode === "agent" ? loginAgent : loginMember;
-      await login(mobile.trim(), password);
+      await login(identifier.trim(), password);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not sign in.");
     } finally {
@@ -100,7 +101,7 @@ export function LoginScreen() {
             <Text style={[styles.subtitle, compact && styles.smallSubtitle]}>
               {!mode ? "Choose your account to sign in." : mode === "member"
                 ? "Use your registered mobile number and the password from your agent."
-                : "Use your registered work mobile number and password."}
+                : "Use your employee ID, work email or registered mobile number."}
             </Text>
             {!mode ? (["member", "agent"] as const).map((key) => {
               const { icon: Icon, title, description } = accounts[key];
@@ -121,13 +122,15 @@ export function LoginScreen() {
               );
             }) : (
               <>
-                <Text style={styles.label}>Mobile number</Text>
+                <Text style={styles.label}>{mode === "agent" ? "Employee ID, email or mobile" : "Mobile number"}</Text>
                 <View style={[styles.field, focused === "phone" && styles.focus]}>
-                  <Phone size={18} color={colors.muted} />
-                  <TextInput accessibilityLabel="Registered mobile number" autoComplete="tel"
-                    keyboardType="phone-pad" maxLength={20} placeholder="+91 98765 43210"
-                    placeholderTextColor={colors.muted} style={styles.input} value={mobile}
-                    onChangeText={setMobile} returnKeyType="next" onSubmitEditing={() => passwordRef.current?.focus()}
+                  {mode === "agent" ? <UserRound size={18} color={colors.muted} /> : <Phone size={18} color={colors.muted} />}
+                  <TextInput accessibilityLabel={mode === "agent" ? "Employee ID, email or mobile" : "Registered mobile number"}
+                    autoComplete={mode === "agent" ? "username" : "tel"} autoCapitalize="none" autoCorrect={false}
+                    keyboardType={mode === "agent" ? "default" : "phone-pad"} maxLength={mode === "agent" ? 255 : 20}
+                    placeholder={mode === "agent" ? "EMP-000001, email or mobile" : "+91 98765 43210"}
+                    placeholderTextColor={colors.muted} style={styles.input} value={identifier}
+                    onChangeText={setIdentifier} returnKeyType="next" onSubmitEditing={() => passwordRef.current?.focus()}
                     onFocus={() => setFocused("phone")} onBlur={() => setFocused(null)} />
                 </View>
                 <Text style={styles.label}>Password</Text>

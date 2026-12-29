@@ -1,6 +1,7 @@
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { router } from "expo-router";
-import { FilePlus2, UsersRound, UserRoundPlus } from "lucide-react-native";
+import { FilePlus2, UsersRound, UserRoundPlus, Wallet } from "lucide-react-native";
+import { canSubmitEmi } from "../api/emi";
 import type { EmployeeUser } from "../api/types";
 import { colors, panel } from "../theme";
 
@@ -11,7 +12,12 @@ const shortcuts = [
 ] as const;
 
 export function AgentQuickActions({ user }: { user: EmployeeUser }) {
-  const actions = shortcuts.filter(({ requires }) => requires.every((permission) => user.permissions.includes(permission)));
+  const actions = [
+    ...shortcuts.filter(({ requires }) => requires.every((permission) => user.permissions.includes(permission))),
+    ...(canSubmitEmi(user) ? [{
+      label: "EMI repayment", path: "/emi-repayment" as const, icon: Wallet, color: "#6942BC", tint: "#F0EAFF",
+    }] : []),
+  ];
   if (!actions.length) {
     if (user.permissions.includes("personal_loans.read") && !user.permissions.includes("personal_loans.create")) return null;
     return (
@@ -29,7 +35,7 @@ export function AgentQuickActions({ user }: { user: EmployeeUser }) {
       <View style={styles.row}>
         {actions.map(({ label, icon: Icon, path, tint, color }) => (
           <Pressable key={path} accessibilityRole="button" onPress={() => router.push(path)}
-            style={({ pressed }) => [styles.action, actions.length === 1 && styles.single, pressed && styles.pressed]}>
+            style={({ pressed }) => [styles.action, actions.length === 4 && styles.half, actions.length === 1 && styles.single, pressed && styles.pressed]}>
             <View style={[styles.icon, { backgroundColor: tint }]}>
               <Icon size={23} color={color} />
             </View>
@@ -44,11 +50,12 @@ export function AgentQuickActions({ user }: { user: EmployeeUser }) {
 const styles = StyleSheet.create({
   section: { marginTop: 23, gap: 12 },
   title: { color: colors.ink, fontSize: 19, fontWeight: "800", letterSpacing: -0.4 },
-  row: { flexDirection: "row", gap: 9 },
-  action: { ...panel, paddingVertical: 13, paddingHorizontal: 4, flex: 1, gap: 9, alignItems: "center", borderRadius: 17 },
+  row: { flexDirection: "row", flexWrap: "wrap", gap: 9 },
+  action: { ...panel, paddingVertical: 13, paddingHorizontal: 4, flexGrow: 1, flexBasis: 0, gap: 9, alignItems: "center", borderRadius: 17 },
+  half: { flexBasis: "46%" },
   single: { flexDirection: "row", paddingHorizontal: 14 },
   pressed: { backgroundColor: colors.accent, transform: [{ scale: 0.97 }] },
   icon: { width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 15 },
-  label: { color: colors.ink, fontSize: 13, fontWeight: "700", textAlign: "center" },
+  label: { maxWidth: "100%", flexShrink: 1, color: colors.ink, fontSize: 13, fontWeight: "700", textAlign: "center" },
   notice: { ...panel, color: colors.muted, lineHeight: 20, marginTop: 18 },
 });
